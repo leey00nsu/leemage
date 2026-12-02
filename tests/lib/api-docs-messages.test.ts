@@ -16,6 +16,7 @@ for (const [locale, messages] of Object.entries({ ko, en })) {
       onError,
     }) as unknown as Parameters<typeof createApiDocsTranslator>[0];
     const visited = new Set<string>();
+    const translate = createApiDocsTranslator(translator);
     const categories = transformOpenAPIToCategories(
       generateOpenAPISpec(),
       locale,
@@ -25,7 +26,7 @@ for (const [locale, messages] of Object.entries({ ko, en })) {
           translator.has(key),
           `Missing translation: ${locale}:${key}`,
         ).toBe(true);
-        return translator(key);
+        return translate(key);
       },
     );
     expect(categories.length).toBeGreaterThan(0);

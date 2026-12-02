@@ -6,6 +6,49 @@
 
 앱의 3000 포트는 인터넷에 직접 공개하지 않습니다. TLS 종료, 요청 크기 제한, 연결 제한은 리버스 프록시에서 처리합니다. `TRUST_PROXY_HOPS`는 공개 클라이언트와 앱 사이의 신뢰 가능한 프록시 수와 정확히 같아야 합니다. 값이 틀리면 rate limit의 클라이언트 IP 판별이 잘못됩니다.
 
+## 요청 및 업로드 한도
+
+정책별 `RATE_LIMIT_<정책>_MAX_REQUESTS`, `RATE_LIMIT_<정책>_WINDOW_SECONDS`,
+`RATE_LIMIT_<정책>_BLOCK_SECONDS`를 런타임 환경변수로 지정합니다.
+
+| 정책 | 기본 요청 수 / 시간 창 | 기본 차단 시간 | 적용 범위 |
+| --- | --- | --- | --- |
+| `LOGIN` | 5회 / 60초 | 900초 | IP와 로그인 계정 |
+| `API` | 100회 / 60초 | 60초 | IP와 인증 주체 |
+| `UPLOAD_CONFIRM` | 20회 / 60초 | 300초 | 단건 presign과 confirm이 공유. IP와 인증 주체·프로젝트 쌍 |
+| `BULK_UPLOAD` | 10회 / 60초 | 60초 | 벌크 presign과 confirm이 공유. IP와 API 키·프로젝트 쌍 |
+| `OCI_PUT` | 500회 / 60초 | 60초 | OCI 파일 PUT. IP 기준 |
+
+- `BULK_UPLOAD_MAX_ITEMS`는 presign과 confirm에 각각 적용하는 요청당 최대 항목 수입니다. 기본 500개입니다.
+- `BULK_CONFIRM_CONCURRENCY`는 벌크 confirm 한 요청에서 동시에 확인하는 파일 수입니다. 기본 4개입니다.
+- `OCI_PUT_MAX_CONCURRENT`는 웹 프로세스당 동시 PUT 수입니다. 기본 20개입니다. 슬롯이 다 차면 `OCI_PUT_BUSY_RETRY_AFTER_SECONDS`(기본 1초)를 `Retry-After`로 반환합니다.
+- `RATE_LIMIT_CLEANUP_INTERVAL_SECONDS`는 만료된 메모리 버킷을 정리하는 간격입니다. 기본 60초입니다.
+
+이 설정은 양의 정수만 사용합니다. 비어 있거나 잘못된 값은 기본값을 적용합니다.
+웹 프로세스를 재시작하면 요청 처리, API 문서 화면, `/api/v1/openapi`에 동일한 값이 적용됩니다.
+`public/openapi.yaml`은 생성 시점의 설정을 담습니다.
+
+500장 OCI 배치는 기본 PUT 요청 한도를 모두 사용합니다. 동일 IP의 다른 PUT과 재시도도 같은 한도에 포함되므로
+클라이언트는 동시 요청 수를 조절하고 429의 `Retry-After`를 따릅니다.
+
+### 타임아웃
+
+R2 서버 요청은 `LEEMAGE_R2_CONNECT_TIMEOUT_MS`(기본 5초),
+`LEEMAGE_R2_REQUEST_TIMEOUT_MS`(30초), `LEEMAGE_R2_SOCKET_TIMEOUT_MS`(30초)를 적용합니다.
+OCI 일반 요청은 `LEEMAGE_OCI_REQUEST_TIMEOUT_MS`(30초)를 사용합니다. OCI 중계 PUT의 전체 제한은
+`LEEMAGE_OCI_PUT_MIN_TIMEOUT_MS`(120초)부터 `LEEMAGE_OCI_PUT_MAX_TIMEOUT_MS`(600초)까지이며,
+파일 크기를 `LEEMAGE_OCI_PUT_MIN_BITS_PER_SECOND`(2 Mbps)로 전송하는 데 필요한 시간과
+`LEEMAGE_OCI_PUT_GRACE_MS`(30초)를 합산해 그 범위에서 정합니다.
+
+발급 URL 수명은 `LEEMAGE_UPLOAD_URL_TTL_SECONDS`(900초)로 설정합니다. 발급 당시의 만료 시각은
+예약에 저장됩니다. 임시 객체 정리는 저장된 만료 시각에 `LEEMAGE_UPLOAD_STAGING_GRACE_MS`(600초,
+OCI PUT 최대 제한 이상)를 더한 뒤 가능합니다. R2 클라이언트가 더 오래 전송할 수 있다면 정리 유예 시간도
+그에 맞춰 설정합니다.
+
+Node.js SDK의 `LEEMAGE_SDK_*` 값은 Leesfield 등 SDK를 실행하는 프로세스의 환경에 설정합니다.
+SDK의 벌크 confirm 기본값은 1~50개 45초, 51~200개 90초, 201개 이상 180초입니다.
+앞단 프록시의 응답 대기 제한이 더 짧으면 confirm을 작은 배치로 호출합니다.
+
 ## 이미지 빌드와 실행
 
 ```bash

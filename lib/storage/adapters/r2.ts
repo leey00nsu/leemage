@@ -14,6 +14,7 @@ import {
 import { StorageProvider } from "../types";
 import { createStorageError, StorageErrorCode } from "../errors";
 import type { Readable } from "node:stream";
+import { storageTimeouts } from "@/lib/config/storage-timeouts";
 
 // Lazy-loaded S3 client to avoid import errors when not configured
 let S3Client: typeof import("@aws-sdk/client-s3").S3Client;
@@ -66,9 +67,9 @@ export class CloudflareR2Adapter implements StorageAdapter {
         endpoint: `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
         maxAttempts: 3,
         requestHandler: {
-          connectionTimeout: 5_000,
-          requestTimeout: 30_000,
-          socketTimeout: 30_000,
+          connectionTimeout: storageTimeouts.r2ConnectMs,
+          requestTimeout: storageTimeouts.r2RequestMs,
+          socketTimeout: storageTimeouts.r2SocketMs,
           throwOnRequestTimeout: true,
           httpsAgent: {
             keepAlive: true,
@@ -95,7 +96,13 @@ export class CloudflareR2Adapter implements StorageAdapter {
     await loadS3Dependencies();
     const client = await this.getClient();
     const bucketName = this.getBucketName();
-    const expiresInSeconds = (options.expiresInMinutes || 15) * 60;
+    const signingDate = new Date(Math.floor(Date.now() / 1000) * 1000);
+    const expiresInSeconds = options.expiresAt
+      ? Math.floor((options.expiresAt.getTime() - signingDate.getTime()) / 1000)
+      : (options.expiresInMinutes || 15) * 60;
+    if (expiresInSeconds <= 0) {
+      throw createStorageError(StorageErrorCode.PRESIGN_FAILED);
+    }
 
     const command = new PutObjectCommand({
       Bucket: bucketName,
@@ -106,10 +113,10 @@ export class CloudflareR2Adapter implements StorageAdapter {
 
     const presignedUrl = await getSignedUrl(client, command, {
       expiresIn: expiresInSeconds,
+      signingDate,
     });
 
-    const expiresAt = new Date();
-    expiresAt.setSeconds(expiresAt.getSeconds() + expiresInSeconds);
+    const expiresAt = new Date(signingDate.getTime() + expiresInSeconds * 1000);
 
     return {
       presignedUrl,

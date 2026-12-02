@@ -1,6 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 import type { AuthenticatedRequest } from "./session-auth";
-import { RATE_LIMIT_CONFIG } from "@/shared/config/rate-limit";
+import { getRateLimitPolicyIdForPath } from "@/shared/config/rate-limit";
+import { RATE_LIMIT_CONFIG, rateLimitSettings } from "@/lib/config/rate-limit";
 import { getClientIp } from "@/lib/http/client-ip";
 
 // ============================================
@@ -127,9 +128,11 @@ export class RateLimiter {
       keyGenerator: config.keyGenerator ?? this.defaultKeyGenerator,
     };
 
-    // Cleanup old entries periodically (every minute)
     if (typeof setInterval !== "undefined" && this.store.cleanup) {
-      setInterval(() => this.store.cleanup?.(this.config.windowMs), 60000);
+      setInterval(
+        () => this.store.cleanup?.(this.config.windowMs),
+        rateLimitSettings.cleanupIntervalMs,
+      );
     }
   }
 
@@ -333,32 +336,35 @@ export function withRateLimitAndAuth<T extends Record<string, string | string[]>
 // Pre-configured Rate Limiters
 // ============================================
 
-/** Login: 5 requests/minute, 15 minute block */
 export const loginRateLimiter = new RateLimiter({
   ...RATE_LIMIT_CONFIG.login,
 });
 
-/** API: 100 requests/minute, 1 minute block */
 export const apiRateLimiter = new RateLimiter({
   ...RATE_LIMIT_CONFIG.api,
 });
 
-/** Upload: 20 requests/minute, 5 minute block */
 export const uploadRateLimiter = new RateLimiter({
   ...RATE_LIMIT_CONFIG.uploadConfirm,
 });
+
+export const rateLimiters = {
+  login: loginRateLimiter,
+  api: apiRateLimiter,
+  uploadConfirm: uploadRateLimiter,
+  bulkUpload: new RateLimiter(RATE_LIMIT_CONFIG.bulkUpload),
+  uploadPut: new RateLimiter(RATE_LIMIT_CONFIG.uploadPut),
+};
 
 export function checkIdentityRateLimit(
   request: NextRequest,
   identity: string,
 ) {
   const pathname = request.nextUrl.pathname;
-  const isUpload =
-    /^\/api(?:\/v1)?\/projects\/[^/]+\/files\/(?:presign|confirm)$/.test(
-      pathname,
-    );
+  const policy = getRateLimitPolicyIdForPath(pathname);
+  const isUpload = policy === "uploadConfirm" || policy === "bulkUpload";
   const projectId = pathname.match(/\/projects\/([^/]+)/)?.[1] ?? "none";
-  const limiter = isUpload ? uploadRateLimiter : apiRateLimiter;
+  const limiter = isUpload ? rateLimiters[policy] : apiRateLimiter;
   const scope = isUpload ? `project:${projectId}` : "api";
   return limiter.check(`identity:${identity}:${scope}`);
 }

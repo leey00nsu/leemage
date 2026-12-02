@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   queryRaw: vi.fn(),
   executeRaw: vi.fn(),
   cleanupUpsert: vi.fn(),
+  createConfirmation: vi.fn(),
+  findConfirmation: vi.fn(),
   promote: vi.fn(),
   release: vi.fn(),
   remove: vi.fn(),
@@ -36,6 +38,10 @@ vi.mock("@/lib/prisma", () => {
     },
     storageQuota: { findUnique: mocks.quota },
     objectCleanupJob: { upsert: mocks.cleanupUpsert },
+    uploadConfirmation: {
+      createMany: mocks.createConfirmation,
+      findUniqueOrThrow: mocks.findConfirmation,
+    },
     $queryRaw: mocks.queryRaw,
     $executeRaw: mocks.executeRaw,
   };
@@ -111,6 +117,7 @@ beforeEach(() => {
     project: { storageProvider: "R2", videoThumbnailEnabled: true },
   });
   mocks.head.mockResolvedValue({ size: payload.fileSize, revision: "etag" });
+  mocks.findConfirmation.mockImplementation(async () => mocks.createConfirmation.mock.calls[0][0].data);
   mocks.promote.mockResolvedValue(undefined);
   mocks.cleanupUpsert.mockResolvedValue({});
   mocks.update.mockResolvedValue({ count: 1 });

@@ -18,7 +18,7 @@ export async function generateMetadata({ params }: SdkPageProps) {
 
 export default async function ApiDocsSdkPage({ params }: SdkPageProps) {
   const { locale } = await params;
-  const { apiDocsData, activeItemKey, jsonLd } = await getApiDocsRenderData({
+  const { apiDocsData, activeItemKey, jsonLd, limits } = await getApiDocsRenderData({
     locale,
     activeItemKey: "doc:sdk",
   });
@@ -29,7 +29,7 @@ export default async function ApiDocsSdkPage({ params }: SdkPageProps) {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
-      <ApiDocsView apiDocs={apiDocsData} activeItemKey={activeItemKey} />
+      <ApiDocsView apiDocs={apiDocsData} activeItemKey={activeItemKey} limits={limits} />
     </>
   );
 }

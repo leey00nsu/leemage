@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { Prisma } from "@/lib/generated/prisma";
 import { enqueueOwnedObjects } from "@/lib/storage/cleanup-queue";
 import { getSafeErrorMetadata, workerLogger } from "@/lib/logging/secure-logger";
+import { storageTimeouts } from "@/lib/config/storage-timeouts";
 
 async function cleanupFiles(
   status: "PENDING" | "FAILED",
@@ -18,11 +19,15 @@ async function cleanupFiles(
     // Without the row lock, confirm can change a candidate to COMPLETED after
     // this read, leaving a live database row whose object is still queued for
     // deletion.
+    const expiredUpload = status === "PENDING"
+      ? Prisma.sql`AND ("uploadExpiresAt" IS NULL OR "uploadExpiresAt" <= ${new Date(Date.now() - storageTimeouts.uploadStagingGraceMs)})`
+      : Prisma.empty;
     const files = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
       SELECT id
       FROM "File"
       WHERE status = ${status}::"FileStatus"
         AND "createdAt" < ${cutoff}
+        ${expiredUpload}
       ORDER BY "createdAt" ASC
       LIMIT 100
       FOR UPDATE SKIP LOCKED

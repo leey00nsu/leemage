@@ -10,6 +10,7 @@ interface HandleVideoConfirmInput {
   fileId: string;
   objectName: string;
   uploadObjectName: string;
+  uploadExpiresAt: Date | null;
   cleanupProvider: StorageProvider;
   fileName: string;
   contentType: string;
@@ -22,6 +23,7 @@ export async function handleVideoConfirm({
   fileId,
   objectName,
   uploadObjectName,
+  uploadExpiresAt,
   cleanupProvider,
   fileName,
   contentType,
@@ -55,7 +57,7 @@ export async function handleVideoConfirm({
       }
       throw new Error("File confirmation was not claimed");
     }
-    await enqueueUploadCleanup(tx, cleanupProvider, uploadObjectName);
+    await enqueueUploadCleanup(tx, cleanupProvider, uploadObjectName, uploadExpiresAt);
     if (videoThumbnailEnabled)
       await tx.videoJob.create({ data: { id: fileId } });
     const file = await tx.file.findUniqueOrThrow({ where: { id: fileId } });

@@ -21,6 +21,7 @@ vi.mock("@/lib/storage/utils", () => ({
 
 import { uploadObjectHandler } from "@/lib/api/upload-object";
 import { promoteUpload } from "@/lib/api/confirm/promote-upload";
+import { rateLimitSettings } from "@/lib/config/rate-limit";
 
 const token = "upload-capability";
 const tokenHash = createHash("sha256").update(token).digest("hex");
@@ -93,6 +94,29 @@ it("rejects forged lengths and invalid capabilities before storage", async () =>
   );
   expect((await uploadObjectHandler(invalid, "file")).status).toBe(404);
   expect(mocks.uploadStream).not.toHaveBeenCalled();
+});
+
+it("returns a short Retry-After when all OCI stream slots are busy", async () => {
+  let releaseUploads = () => {};
+  const release = new Promise<void>((resolve) => {
+    releaseUploads = resolve;
+  });
+  mocks.uploadStream.mockImplementation(async () => release);
+  const uploads = Array.from({ length: rateLimitSettings.ociPutMaxConcurrent }, (_, i) =>
+    uploadObjectHandler(uploadRequest("data"), `file-${i}`),
+  );
+  try {
+    await vi.waitFor(() => {
+      expect(mocks.uploadStream).toHaveBeenCalledTimes(rateLimitSettings.ociPutMaxConcurrent);
+    });
+    const busy = await uploadObjectHandler(uploadRequest("data"), "extra");
+    expect(busy.status).toBe(429);
+    expect(busy.headers.get("Retry-After")).toBe(String(rateLimitSettings.ociPutBusyRetryAfterSeconds));
+  } finally {
+    releaseUploads();
+    await Promise.all(uploads);
+  }
+  expect((await uploadObjectHandler(uploadRequest("data"), "extra")).status).toBe(204);
 });
 
 it("treats a concurrently promoted, size-matched destination as success", async () => {

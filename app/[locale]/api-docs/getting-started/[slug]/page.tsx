@@ -53,7 +53,7 @@ export default async function GettingStartedDocPage({
     notFound();
   }
 
-  const { apiDocsData, jsonLd } = await getApiDocsRenderData({
+  const { apiDocsData, jsonLd, limits } = await getApiDocsRenderData({
     locale,
     activeItemKey,
   });
@@ -64,7 +64,7 @@ export default async function GettingStartedDocPage({
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
-      <ApiDocsView apiDocs={apiDocsData} activeItemKey={activeItemKey} />
+      <ApiDocsView apiDocs={apiDocsData} activeItemKey={activeItemKey} limits={limits} />
     </>
   );
 }

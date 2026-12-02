@@ -6,12 +6,14 @@ import { EndpointCard } from "@/entities/api-docs/ui/endpoint-card";
 import { Link } from "@/i18n/navigation";
 import { CodeBlock } from "@/shared/ui/code-block";
 import { getEndpointDisplayPath } from "@/widgets/api-docs/model/endpoint-path";
+import type { RateLimitPolicy } from "@/shared/config/rate-limit";
 
 interface ApiDocsEndpointContentProps {
   selectedEndpoint: FlattenedEndpoint;
   previousEndpoint: FlattenedEndpoint | null;
   nextEndpoint: FlattenedEndpoint | null;
   sdkExampleForEndpoint: { code: string; language: string } | null;
+  rateLimit: RateLimitPolicy;
 }
 
 export function ApiDocsEndpointContent({
@@ -19,6 +21,7 @@ export function ApiDocsEndpointContent({
   previousEndpoint,
   nextEndpoint,
   sdkExampleForEndpoint,
+  rateLimit,
 }: ApiDocsEndpointContentProps) {
   const t = useTranslations("ApiDocsView");
 
@@ -44,7 +47,7 @@ export function ApiDocsEndpointContent({
         ) : null}
       </section>
 
-      <EndpointCard endpoint={selectedEndpoint.endpoint} />
+      <EndpointCard endpoint={selectedEndpoint.endpoint} rateLimit={rateLimit} />
 
       <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
         <div>

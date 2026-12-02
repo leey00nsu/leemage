@@ -34,9 +34,10 @@ model Project {
   updatedAt       DateTime        @updatedAt
 
   tags                  ProjectTag[]
-  maxUploadBytes        Int          @default(52428800)
-  videoThumbnailEnabled Boolean      @default(true)
+  maxUploadBytes        Int              @default(52428800)
+  videoThumbnailEnabled Boolean          @default(true)
   files                 File[] // 프로젝트에 속한 파일 목록 (1:N 관계)
+  bulkUploadItems       BulkUploadItem[]
 
   @@index([userId]) // 사용자별 프로젝트 조회 성능 향상
   @@index([userId, createdAt])
@@ -68,16 +69,36 @@ model File {
   projectId String // 이 파일이 속한 프로젝트의 ID (외래 키)
   project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade) // N:1 관계 정의, 프로젝트 삭제 시 파일도 삭제
 
-  uploadedAt       DateTime?
-  processingStatus String       @default("NONE")
-  videoJob         VideoJob?
-  imageJob         ImageJob?
-  tags             ProjectTag[] @relation("FileTags")
+  uploadedAt         DateTime?
+  processingStatus   String              @default("NONE")
+  videoJob           VideoJob?
+  imageJob           ImageJob?
+  tags               ProjectTag[]        @relation("FileTags")
+  uploadConfirmation UploadConfirmation?
 
   @@index([status, createdAt]) // 정리 작업용 인덱스
   @@index([projectId]) // 프로젝트별 파일 조회 성능 향상 (Requirement 7.4)
   @@index([projectId, status, createdAt])
   @@index([projectId, status, uploadedAt])
+}
+
+// Keep the item's file ID after file cleanup so a replay cannot recreate it.
+model BulkUploadItem {
+  projectId   String
+  itemId      String
+  fileId      String
+  fingerprint String
+  project     Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, itemId])
+}
+
+// Persist the source revision and options before moving an object out of staging.
+model UploadConfirmation {
+  fileId         String @id
+  sourceRevision String
+  variants       Json
+  file           File   @relation(fields: [fileId], references: [id], onDelete: Cascade)
 }
 
 model ApiKey {

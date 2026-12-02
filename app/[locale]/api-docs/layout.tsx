@@ -2,7 +2,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { setRequestLocale } from "next-intl/server";
 import { pickMessages } from "@/shared/lib/i18n/pick-messages";
 
-export const revalidate = 3600;
+export const dynamic = "force-dynamic";
 
 export default async function ApiDocsLayout({
   children,

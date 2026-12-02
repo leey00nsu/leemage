@@ -3,6 +3,7 @@ import { FilesResource } from "@/packages/sdk/src/resources/files";
 import { NetworkError } from "@/packages/sdk/src/errors";
 import type { FetchClient } from "@/packages/sdk/src/utils/fetch";
 import type { UploadableFile } from "@/packages/sdk/src/types/api";
+import { resolveTimeouts } from "@/packages/sdk/src/utils/timeouts";
 
 describe("FilesResource", () => {
   const originalFetch = globalThis.fetch;
@@ -39,6 +40,26 @@ describe("FilesResource", () => {
     expect(client.post).toHaveBeenCalledExactlyOnceWith(
       "/api/v1/projects/project-1/files/bulk-delete", { fileIds },
     );
+  });
+
+  it("sends bulk upload stages once and preserves partial results", async () => {
+    const partial = { results: [{ index: 0, status: "error", error: { code: "UPLOAD_NOT_FOUND" } }] };
+    const post = vi.fn().mockResolvedValue(partial);
+    const resource = new FilesResource({ post } as unknown as FetchClient);
+    const reservations = {
+      items: [{ item_id: "generation:0", fileName: "image.png", contentType: "image/png", fileSize: 100 }],
+    };
+    const confirm = {
+      items: [{ fileId: "f", variants: [{ sizeLabel: "max800", format: "webp" as const }] }],
+    };
+    expect(await resource.bulkPresign("project id", reservations)).toBe(partial);
+    expect(await resource.bulkConfirm("project id", confirm)).toBe(partial);
+    expect(post.mock.calls).toEqual([
+      ["/api/v1/projects/project%20id/files/bulk-presign", reservations, undefined],
+      ["/api/v1/projects/project%20id/files/bulk-confirm", confirm, {
+        defaultTimeout: resolveTimeouts().bulkConfirmSmallMs,
+      }],
+    ]);
   });
 
   it("uses the bulk endpoint for the existing single-file delete method", async () => {
@@ -121,6 +142,7 @@ describe("FilesResource", () => {
         contentType: file.type,
         fileSize: file.size,
       },
+      undefined,
     );
 
     expect(fetchMock).toHaveBeenCalledWith(
@@ -145,6 +167,7 @@ describe("FilesResource", () => {
         fileSize: file.size,
         variants: [{ sizeLabel: "max800", format: "webp" }],
       },
+      undefined,
     );
 
     expect(onProgress.mock.calls.map((call) => call[0])).toEqual([

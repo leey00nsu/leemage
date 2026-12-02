@@ -5,18 +5,29 @@ import type {
   PresignResponse,
   ConfirmRequest,
   ConfirmResponse,
+  BulkPresignRequest,
+  BulkPresignResponse,
+  BulkConfirmRequest,
+  BulkConfirmResponse,
   MessageResponse,
+  PutUploadOptions,
+  RequestDeadlineOptions,
   UploadOptions,
   UploadableFile,
 } from "../types/api";
-import { NetworkError } from "../errors";
+import { LeemageError, NetworkError } from "../errors";
 import { encodePathSegment } from "../utils/path";
+import { getBulkConfirmTimeout, getPutTimeout, resolveTimeouts, withDeadline } from "../utils/timeouts";
+import { putFile } from "../utils/upload";
 
 /**
  * Files API 클라이언트
  */
 export class FilesResource {
-  constructor(private readonly client: FetchClient) {}
+  constructor(
+    private readonly client: FetchClient,
+    private readonly timeouts = resolveTimeouts(),
+  ) {}
 
   /**
    * Presigned URL 생성
@@ -33,11 +44,13 @@ export class FilesResource {
   async presign(
     projectId: string,
     data: PresignRequest,
+    options?: RequestDeadlineOptions,
   ): Promise<PresignResponse> {
     const encodedProjectId = encodePathSegment(projectId, "projectId");
     return this.client.post<PresignResponse>(
       `/api/v1/projects/${encodedProjectId}/files/presign`,
       data,
+      options,
     );
   }
 
@@ -50,12 +63,64 @@ export class FilesResource {
   async confirm(
     projectId: string,
     data: ConfirmRequest,
+    options?: RequestDeadlineOptions,
   ): Promise<ConfirmResponse> {
     const encodedProjectId = encodePathSegment(projectId, "projectId");
     return this.client.post<ConfirmResponse>(
       `/api/v1/projects/${encodedProjectId}/files/confirm`,
       data,
+      options,
     );
+  }
+
+  /** Reserve upload URLs with stable client item IDs. The default server limit is 500. */
+  async bulkPresign(
+    projectId: string,
+    data: BulkPresignRequest,
+    options?: RequestDeadlineOptions,
+  ): Promise<BulkPresignResponse> {
+    const encodedProjectId = encodePathSegment(projectId, "projectId");
+    return this.client.post<BulkPresignResponse>(
+      `/api/v1/projects/${encodedProjectId}/files/bulk-presign`,
+      data,
+      options,
+    );
+  }
+
+  /** Confirm uploaded files with independent results in request order. The default limit is 500. */
+  async bulkConfirm(
+    projectId: string,
+    data: BulkConfirmRequest,
+    options?: RequestDeadlineOptions,
+  ): Promise<BulkConfirmResponse> {
+    const encodedProjectId = encodePathSegment(projectId, "projectId");
+    return this.client.post<BulkConfirmResponse>(
+      `/api/v1/projects/${encodedProjectId}/files/bulk-confirm`,
+      data,
+      { defaultTimeout: getBulkConfirmTimeout(data.items.length, this.timeouts), ...options },
+    );
+  }
+
+  /** Send a file to a presigned URL using the SDK upload timeout. */
+  async putUpload(
+    presignedUrl: string,
+    file: UploadableFile,
+    options: PutUploadOptions = {},
+  ): Promise<void> {
+    const timeout = options.timeout ?? getPutTimeout(file.size, this.timeouts);
+    try {
+      await withDeadline(timeout, options.signal, "파일 업로드 시간이 초과되었습니다.", async (signal) => {
+        const body = await file.arrayBuffer();
+        if (signal.aborted) return;
+        if (options.expiresAt && Date.parse(options.expiresAt) <= Date.now()) {
+          throw new NetworkError("파일 업로드 URL이 만료되었습니다.");
+        }
+        await putFile(presignedUrl, body, file.type, signal, this.timeouts.putIdleMs, options.onProgress);
+      });
+    } catch (error) {
+      if (error instanceof LeemageError) throw error;
+      throw new NetworkError(error instanceof Error ? error.message : "파일 업로드에 실패했습니다.");
+    }
   }
 
   /**
@@ -128,7 +193,8 @@ export class FilesResource {
     file: UploadableFile,
     options: UploadOptions = {},
   ): Promise<FileResponse> {
-    const { variants, onProgress } = options;
+    const { variants, onProgress, signal } = options;
+    const requestOptions = signal ? { signal } : undefined;
 
     // 1. Presign 요청
     onProgress?.({ stage: "presign" });
@@ -139,35 +205,17 @@ export class FilesResource {
       fileSize: file.size,
     };
 
-    const presignResult = await this.presign(projectId, presignData);
+    const presignResult = await this.presign(projectId, presignData, requestOptions);
 
     // 2. Presigned URL로 직접 업로드
     onProgress?.({ stage: "upload", percent: 0 });
 
-    const fileBuffer = await file.arrayBuffer();
-
-    try {
-      const uploadResponse = await fetch(presignResult.presignedUrl, {
-        method: "PUT",
-        headers: {
-          "Content-Type": file.type,
-        },
-        body: fileBuffer,
-      });
-
-      if (!uploadResponse.ok) {
-        throw new NetworkError(
-          `파일 업로드에 실패했습니다: ${uploadResponse.statusText}`,
-        );
-      }
-    } catch (error) {
-      if (error instanceof NetworkError) {
-        throw error;
-      }
-      throw new NetworkError(
-        error instanceof Error ? error.message : "파일 업로드에 실패했습니다.",
-      );
-    }
+    await this.putUpload(presignResult.presignedUrl, file, {
+      timeout: options.uploadTimeout,
+      signal,
+      expiresAt: presignResult.expiresAt,
+      onProgress: (percent) => onProgress?.({ stage: "upload", percent }),
+    });
 
     onProgress?.({ stage: "upload", percent: 100 });
 
@@ -183,7 +231,7 @@ export class FilesResource {
       variants,
     };
 
-    const confirmResult = await this.confirm(projectId, confirmData);
+    const confirmResult = await this.confirm(projectId, confirmData, requestOptions);
 
     return confirmResult.file;
   }

@@ -5,13 +5,14 @@ import {
   getSdkCodeExamples,
   type SdkCodeExample,
 } from "@/entities/sdk/model/code-examples";
-import { RATE_LIMIT_CONFIG } from "@/shared/config/rate-limit";
+import type { RateLimitPolicies } from "@/shared/config/rate-limit";
 import type { ApiDocsRateLimitRow } from "./types";
 
 interface UseApiDocsSdkDataParams {
   locale: "ko" | "en";
   selectedEndpoint: FlattenedEndpoint | null;
   tRaw: (key: string) => string;
+  rateLimits: RateLimitPolicies;
 }
 
 interface UseApiDocsSdkDataResult {
@@ -24,6 +25,7 @@ export function useApiDocsSdkData({
   locale,
   selectedEndpoint,
   tRaw,
+  rateLimits,
 }: UseApiDocsSdkDataParams): UseApiDocsSdkDataResult {
   const sdkCodeExamples = useMemo(() => getSdkCodeExamples(locale), [locale]);
 
@@ -43,18 +45,26 @@ export function useApiDocsSdkData({
     () => [
       {
         scope: tRaw("docs.rateLimits.rows.api.scope"),
-        ...RATE_LIMIT_CONFIG.api,
+        ...rateLimits.api,
       },
       {
         scope: tRaw("docs.rateLimits.rows.uploadConfirm.scope"),
-        ...RATE_LIMIT_CONFIG.uploadConfirm,
+        ...rateLimits.uploadConfirm,
+      },
+      {
+        scope: tRaw("docs.rateLimits.rows.bulkUpload.scope"),
+        ...rateLimits.bulkUpload,
+      },
+      {
+        scope: tRaw("docs.rateLimits.rows.uploadPut.scope"),
+        ...rateLimits.uploadPut,
       },
       {
         scope: tRaw("docs.rateLimits.rows.login.scope"),
-        ...RATE_LIMIT_CONFIG.login,
+        ...rateLimits.login,
       },
     ],
-    [tRaw],
+    [rateLimits, tRaw],
   );
 
   return {

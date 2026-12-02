@@ -6,7 +6,7 @@
 import { prisma } from "@/lib/prisma";
 import { variantBytesSql } from "@/lib/storage/variant-bytes-sql";
 import { Prisma } from "@/lib/generated/prisma";
-import { StorageProvider } from "@/lib/generated/prisma";
+import type { File, StorageProvider } from "@/lib/generated/prisma";
 
 /**
  * Storage usage information
@@ -71,6 +71,16 @@ export type PendingUploadReservation =
       quota: number;
     };
 
+function quotaDenial(remaining: number, currentUsage: number, quota: number) {
+  return {
+    allowed: false as const,
+    message: `Storage quota exceeded. Remaining: ${formatBytes(remaining)}`,
+    remaining,
+    currentUsage,
+    quota,
+  };
+}
+
 /**
  * Reserves upload bytes by creating the PENDING row under a provider lock.
  * PENDING source bytes are included so concurrent presign calls cannot both
@@ -89,18 +99,90 @@ export async function reservePendingUpload(
       const quotaBytes = Number(quota.quotaBytes);
       const remaining = quotaBytes - currentUsage;
       if (currentUsage + Number(file.size ?? 0) > quotaBytes) {
-        return {
-          allowed: false,
-          message: `Storage quota exceeded. Remaining: ${formatBytes(remaining)}`,
-          remaining,
-          currentUsage,
-          quota: quotaBytes,
-        };
+        return quotaDenial(remaining, currentUsage, quotaBytes);
       }
     }
 
     await tx.file.create({ data: file });
     return { allowed: true };
+  });
+}
+
+type BulkPendingUpload = {
+  itemId: string;
+  fingerprint: string;
+  file: Prisma.FileCreateManyInput & ReservedFile;
+};
+
+type ReservedFile = Pick<
+  File,
+  "id" | "mimeType" | "size" | "status" | "objectName" | "uploadObjectName" |
+  "uploadTokenHash" | "uploadExpiresAt"
+>;
+
+type BulkReservation =
+  | { status: "reserved"; file: ReservedFile }
+  | { status: "conflict" }
+  | { status: "gone"; fileId: string }
+  | { status: "quota"; remaining: number; message: string };
+
+export async function reserveBulkPendingUploads(
+  projectId: string,
+  provider: StorageProvider,
+  items: BulkPendingUpload[],
+): Promise<BulkReservation[]> {
+  return prisma.$transaction(async (tx) => {
+    await lockStorageQuota(tx, provider);
+
+    const reservations = await tx.bulkUploadItem.findMany({
+      where: { projectId, itemId: { in: items.map(({ itemId }) => itemId) } },
+    });
+    const byItemId = new Map(reservations.map((entry) => [entry.itemId, entry]));
+    const existing = reservations.length
+      ? await tx.file.findMany({
+          where: { projectId, id: { in: reservations.map(({ fileId }) => fileId) } },
+        })
+      : [];
+    const byFileId = new Map(existing.map((file) => [file.id, file]));
+
+    const quota = reservations.length < items.length
+      ? await tx.storageQuota.findUnique({ where: { provider } })
+      : null;
+    const quotaBytes = Number(quota?.quotaBytes ?? 0);
+    let used = quotaBytes > 0 ? await getReservedStorageBytes(tx, provider) : 0;
+    const accepted: BulkPendingUpload[] = [];
+
+    const results = items.map<BulkReservation>((item) => {
+      const reservation = byItemId.get(item.itemId);
+      if (reservation) {
+        if (reservation.fingerprint !== item.fingerprint) return { status: "conflict" };
+        const file = byFileId.get(reservation.fileId);
+        return file
+          ? { status: "reserved", file }
+          : { status: "gone", fileId: reservation.fileId };
+      }
+
+      if (quotaBytes > 0 && used + item.file.size > quotaBytes) {
+        const { message, remaining } = quotaDenial(quotaBytes - used, used, quotaBytes);
+        return { status: "quota", message, remaining };
+      }
+      used += item.file.size;
+      accepted.push(item);
+      return { status: "reserved", file: item.file };
+    });
+
+    if (accepted.length) {
+      await tx.file.createMany({ data: accepted.map(({ file }) => file) });
+      await tx.bulkUploadItem.createMany({
+        data: accepted.map(({ itemId, fingerprint, file }) => ({
+          projectId,
+          itemId,
+          fingerprint,
+          fileId: file.id,
+        })),
+      });
+    }
+    return results;
   });
 }
 

@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
   queryRaw: vi.fn(),
   executeRaw: vi.fn(),
   cleanupUpsert: vi.fn(),
+  createConfirmation: vi.fn(),
+  findConfirmation: vi.fn(),
   head: vi.fn(),
   promote: vi.fn(),
   download: vi.fn(),
@@ -40,6 +42,10 @@ vi.mock("@/lib/prisma", () => {
     },
     storageQuota: { findUnique: mocks.quota },
     objectCleanupJob: { upsert: mocks.cleanupUpsert },
+    uploadConfirmation: {
+      createMany: mocks.createConfirmation,
+      findUniqueOrThrow: mocks.findConfirmation,
+    },
     $queryRaw: mocks.queryRaw,
     $executeRaw: mocks.executeRaw,
   };
@@ -124,6 +130,7 @@ beforeEach(() => {
   mocks.queryRaw.mockResolvedValue([{ bytes: BigInt(100) }]);
   mocks.executeRaw.mockResolvedValue(1);
   mocks.head.mockResolvedValue({ size: 100, revision: "etag" });
+  mocks.findConfirmation.mockImplementation(async () => mocks.createConfirmation.mock.calls[0][0].data);
   mocks.promote.mockResolvedValue(undefined);
   mocks.cleanupUpsert.mockResolvedValue({});
   mocks.remove.mockResolvedValue(undefined);

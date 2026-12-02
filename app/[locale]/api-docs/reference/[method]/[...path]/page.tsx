@@ -80,7 +80,7 @@ export default async function ApiReferencePage({ params }: ApiReferencePageProps
   }
 
   const activeItemKey = getEndpointActiveKey(endpoint.method, endpoint.path);
-  const { apiDocsData, jsonLd } = await getApiDocsRenderData({
+  const { apiDocsData, jsonLd, limits } = await getApiDocsRenderData({
     locale,
     activeItemKey,
   });
@@ -91,7 +91,7 @@ export default async function ApiReferencePage({ params }: ApiReferencePageProps
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
-      <ApiDocsView apiDocs={apiDocsData} activeItemKey={activeItemKey} />
+      <ApiDocsView apiDocs={apiDocsData} activeItemKey={activeItemKey} limits={limits} />
     </>
   );
 }

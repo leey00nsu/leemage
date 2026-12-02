@@ -310,7 +310,7 @@ export interface paths {
         put?: never;
         /**
          * Generate presigned URL
-         * @description Generate a presigned URL for file upload. Clients upload directly to the project storage provider (OCI/R2). The project file limit and server ceiling apply.
+         * @description Generate an upload URL for a PUT request. R2 uploads go to storage and OCI uploads go through Leemage. The project file limit and server ceiling apply.
          */
         post: {
             parameters: {
@@ -395,7 +395,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm upload
-         * @description Confirm after direct upload to OCI/R2. Image variants and video thumbnails are processed by a durable background worker. Poll GET file for processingStatus.
+         * @description Confirm after the PUT upload succeeds. Image variants and video thumbnails are processed by a durable background worker. Poll GET file for processingStatus.
          */
         post: {
             parameters: {
@@ -499,6 +499,46 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{projectId}/files/bulk-presign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reserve uploads in bulk
+         * @description Reserve 1–500 files and PUT each file to its upload URL. Use a stable item_id per project. Matching retries reuse the file ID and original URL lifetime (900 seconds). Presign returns already_confirmed without a URL for a confirmed item. Item IDs stay reserved until the project is deleted. An uploaded file can be confirmed after URL expiry while its reservation exists. Use a new item_id when you need a new upload after expiry or removal. Bulk presign and confirm share 10 requests per 60 seconds per IP and per API key/project pair. Each batch counts once. OCI upload URLs use a separate PUT limit of 500 requests per 60 seconds per IP and 20 concurrent uploads per web process. Honor Retry-After on HTTP 429.
+         */
+        post: operations["bulkPresign"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{projectId}/files/bulk-confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm uploads in bulk
+         * @description Confirm 1–500 files after their PUT requests succeed. Each file can supply up to five image variant options. Results are independent. Replay a file ID to read its current status. The first accepted confirmation fixes its variants. QUEUED or RUNNING means the original is registered and variants are still processing. Use GET file for the latest status and generated variants. The endpoint returns after checking each file with its storage provider, so large batches may need a longer request timeout. Bulk presign and confirm share 10 requests per 60 seconds per IP and per API key/project pair. Each batch counts once. OCI upload URLs use a separate PUT limit of 500 requests per 60 seconds per IP and 20 concurrent uploads per web process. Honor Retry-After on HTTP 429.
+         */
+        post: operations["bulkConfirm"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1308,7 +1348,7 @@ export interface components {
         PresignResponse: {
             /**
              * Format: uri
-             * @description Presigned URL for direct upload to OCI
+             * @description PUT upload URL. R2 uploads go to storage and OCI uploads go through Leemage.
              * @example https://objectstorage.ap-seoul-1.oraclecloud.com/p/...
              */
             presignedUrl: string;
@@ -1568,6 +1608,112 @@ export interface components {
             pageSize: number;
         };
         ProjectListResponse: components["schemas"]["ProjectListItemResponse"][];
+        BulkUploadError: {
+            /** @enum {string} */
+            code: "INVALID_ITEM" | "FILE_SIZE_EXCEEDED" | "QUOTA_EXCEEDED" | "ITEM_CONFLICT" | "RESERVATION_GONE" | "UPLOAD_EXPIRED" | "UPLOAD_NOT_FOUND" | "FILE_NOT_FOUND" | "UPLOAD_SIZE_MISMATCH" | "UPLOAD_STATE_CONFLICT" | "UPLOAD_UNAVAILABLE";
+            message: string;
+            /** @description Whether to retry this item with the same identifier after addressing the error. */
+            retryable: boolean;
+            limitBytes?: number;
+            remaining?: number;
+        };
+        BulkPresignResponse: {
+            results: ({
+                /** @description Zero-based index of the item in the request. */
+                index: number;
+                fileId: string;
+                /** @enum {string} */
+                status: "upload_ready";
+                item_id: string;
+                /**
+                 * Format: uri
+                 * @description PUT upload URL. R2 uploads go to storage and OCI uploads go through Leemage.
+                 * @example https://objectstorage.ap-seoul-1.oraclecloud.com/p/...
+                 */
+                presignedUrl: string;
+                /**
+                 * Format: date-time
+                 * @description Presigned URL expiration time (ISO 8601)
+                 * @example 2023-01-01T00:15:00.000Z
+                 */
+                expiresAt: string;
+            } | {
+                /** @description Zero-based index of the item in the request. */
+                index: number;
+                fileId: string;
+                /** @enum {string} */
+                status: "already_confirmed";
+                item_id: string;
+            } | {
+                /** @enum {string} */
+                status: "error";
+                /** @description Zero-based index of the item in the request. */
+                index: number;
+                item_id?: string;
+                fileId?: string;
+                error: components["schemas"]["BulkUploadError"];
+            })[];
+        };
+        BulkPresignItem: {
+            /**
+             * @description Name of the file to upload
+             * @example image.jpg
+             */
+            fileName: string;
+            /**
+             * @description MIME type of the file
+             * @example image/jpeg
+             */
+            contentType: string;
+            /**
+             * @description File size (bytes)
+             * @example 102400
+             */
+            fileSize: number;
+            /**
+             * @description (Image only) Original image width in pixels. Provide with height to include exact resolution in objectName; when omitted, source placeholder naming is used.
+             * @example 421
+             */
+            width?: number;
+            /**
+             * @description (Image only) Original image height in pixels. Provide with width to include exact resolution in objectName; when omitted, source placeholder naming is used.
+             * @example 524
+             */
+            height?: number;
+            /**
+             * @description Stable client item ID, unique within this project. Reuse it on retries.
+             * @example generation-123:0
+             */
+            item_id: string;
+        };
+        BulkPresignRequest: {
+            items: components["schemas"]["BulkPresignItem"][];
+        };
+        BulkConfirmResponse: {
+            results: ({
+                /** @description Zero-based index of the item in the request. */
+                index: number;
+                fileId: string;
+                /** @enum {string} */
+                status: "confirmed";
+                processingStatus: string;
+            } | {
+                /** @enum {string} */
+                status: "error";
+                /** @description Zero-based index of the item in the request. */
+                index: number;
+                fileId?: string;
+                error: components["schemas"]["BulkUploadError"];
+            })[];
+        };
+        BulkConfirmItem: {
+            fileId: string;
+            /** @description (Image only) Up to 5 image variant options to generate asynchronously */
+            variants?: components["schemas"]["VariantOption"][];
+        };
+        BulkConfirmRequest: {
+            items: components["schemas"]["BulkConfirmItem"][];
+        };
         DeleteFilesRequest: {
             fileIds: string[];
         };
@@ -1588,4 +1734,243 @@ export interface components {
     pathItems: never;
 }
 export type $defs = Record<string, never>;
-export type operations = Record<string, never>;
+export interface operations {
+    bulkPresign: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description Project ID
+                 * @example clq1234abcd
+                 */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "items": [
+                 *         {
+                 *           "item_id": "generation-123:0",
+                 *           "fileName": "image.png",
+                 *           "contentType": "image/png",
+                 *           "fileSize": 102400
+                 *         }
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["BulkPresignRequest"];
+            };
+        };
+        responses: {
+            /** @description One result per item in request order. Successful reservations and errors can coexist. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "results": [
+                     *         {
+                     *           "index": 0,
+                     *           "item_id": "generation-123:0",
+                     *           "status": "upload_ready",
+                     *           "fileId": "file5678efgh",
+                     *           "presignedUrl": "https://example.com/upload-url",
+                     *           "expiresAt": "2026-12-02T12:15:00.000Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["BulkPresignResponse"];
+                };
+            };
+            /** @description Invalid batch envelope or duplicate item identifiers */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description Authentication failed */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description Write permission required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectNotFoundError"];
+                };
+            };
+            /** @description Batch rate limit exceeded. Retry the same request after the indicated delay. */
+            429: {
+                headers: {
+                    /** @description Seconds until the request may be retried. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Batch service unavailable */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerError"];
+                };
+            };
+        };
+    };
+    bulkConfirm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description Project ID
+                 * @example clq1234abcd
+                 */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "items": [
+                 *         {
+                 *           "fileId": "file5678efgh",
+                 *           "variants": [
+                 *             {
+                 *               "sizeLabel": "max800",
+                 *               "format": "webp"
+                 *             }
+                 *           ]
+                 *         },
+                 *         {
+                 *           "fileId": "file5678ijkl"
+                 *         }
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["BulkConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description One result per item in request order. Confirmed files and errors can coexist. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "results": [
+                     *         {
+                     *           "index": 0,
+                     *           "fileId": "file5678efgh",
+                     *           "status": "confirmed",
+                     *           "processingStatus": "QUEUED"
+                     *         },
+                     *         {
+                     *           "index": 1,
+                     *           "fileId": "file5678ijkl",
+                     *           "status": "error",
+                     *           "error": {
+                     *             "code": "UPLOAD_NOT_FOUND",
+                     *             "message": "Upload the file before confirming.",
+                     *             "retryable": true
+                     *           }
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["BulkConfirmResponse"];
+                };
+            };
+            /** @description Invalid batch envelope or duplicate item identifiers */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description Authentication failed */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description Write permission required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectNotFoundError"];
+                };
+            };
+            /** @description Batch rate limit exceeded. Retry the same request after the indicated delay. */
+            429: {
+                headers: {
+                    /** @description Seconds until the request may be retried. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Batch service unavailable */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerError"];
+                };
+            };
+        };
+    };
+}

@@ -5,6 +5,7 @@ export type ApiEndpoint = {
   path: string;
   fullPath: string;
   description: string;
+  details?: string;
   auth: boolean;
   requiredPermission?: ApiKeyPermission | null;
   deprecated?: boolean;

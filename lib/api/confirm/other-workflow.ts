@@ -10,6 +10,7 @@ interface HandleOtherConfirmInput {
   fileId: string;
   objectName: string;
   uploadObjectName: string;
+  uploadExpiresAt: Date | null;
   cleanupProvider: StorageProvider;
   fileName: string;
   contentType: string;
@@ -21,6 +22,7 @@ export async function handleOtherConfirm({
   fileId,
   objectName,
   uploadObjectName,
+  uploadExpiresAt,
   cleanupProvider,
   fileName,
   contentType,
@@ -48,7 +50,7 @@ export async function handleOtherConfirm({
       },
     });
     if (claimed.count) {
-      await enqueueUploadCleanup(tx, cleanupProvider, uploadObjectName);
+      await enqueueUploadCleanup(tx, cleanupProvider, uploadObjectName, uploadExpiresAt);
     }
     const file = await tx.file.findUnique({ where: { id: fileId } });
     if (!file || file.status !== "COMPLETED") {

@@ -1,6 +1,7 @@
 import type { StorageAdapter } from "@/lib/storage";
 import type { Prisma, StorageProvider } from "@/lib/generated/prisma";
 import { enqueueStorageObjectsInTransaction } from "@/lib/storage/cleanup-queue";
+import { storageTimeouts } from "@/lib/config/storage-timeouts";
 
 interface PromoteUploadInput {
   storageAdapter: StorageAdapter;
@@ -49,11 +50,15 @@ export async function enqueueUploadCleanup(
   tx: Prisma.TransactionClient,
   provider: StorageProvider,
   uploadObjectName: string,
+  uploadExpiresAt: Date | null,
 ) {
+  const safeDeleteAt = uploadExpiresAt
+    ? uploadExpiresAt.getTime() + storageTimeouts.uploadStagingGraceMs
+    : 0;
   await enqueueStorageObjectsInTransaction(
     tx,
     provider,
     [uploadObjectName],
-    new Date(Date.now() + 20 * 60 * 1000),
+    new Date(Math.max(Date.now() + 20 * 60 * 1000, safeDeleteAt)),
   );
 }

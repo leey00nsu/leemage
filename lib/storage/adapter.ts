@@ -12,6 +12,7 @@ export interface CreatePresignedUrlOptions {
   contentType: string;
   contentLength?: number;
   expiresInMinutes?: number;
+  expiresAt?: Date;
 }
 
 export interface PresignedUrlResult {

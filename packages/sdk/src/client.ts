@@ -2,6 +2,7 @@ import { TagsResource } from "./resources/tags";
 import { FetchClient } from "./utils/fetch";
 import { ProjectsResource } from "./resources/projects";
 import { FilesResource } from "./resources/files";
+import { resolveTimeouts, type LeemageTimeouts } from "./utils/timeouts";
 
 /**
  * Leemage 클라이언트 옵션
@@ -20,11 +21,12 @@ export interface LeemageClientOptions {
   baseUrl: string;
 
   /**
-   * 요청 타임아웃 (밀리초)
-   *
-   * @default 30000
+   * Legacy timeout override for Leemage API requests, in milliseconds.
    */
   timeout?: number;
+
+  /** Override individual timeout defaults, including in browser clients. */
+  timeouts?: Partial<LeemageTimeouts>;
 
   /**
    * HTTP(baseUrl이 http://인 경우) 허용 여부
@@ -86,15 +88,17 @@ export class LeemageClient {
       throw new Error("baseUrl은 필수입니다.");
     }
 
+    const timeouts = resolveTimeouts(options.timeouts);
     this.client = new FetchClient({
       baseUrl,
       apiKey,
       timeout: options.timeout,
+      defaultTimeout: timeouts.apiMs,
       allowInsecureHttp: options.allowInsecureHttp,
     });
 
     this.projects = new ProjectsResource(this.client);
     this.tags = new TagsResource(this.client);
-    this.files = new FilesResource(this.client);
+    this.files = new FilesResource(this.client, timeouts);
   }
 }

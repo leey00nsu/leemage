@@ -428,7 +428,7 @@
         "title": "Rate Limits",
         "summary": "API는 안정성을 위해 요청 제한(Rate Limit)을 적용합니다.",
         "paragraph1": "제한에 도달하면 429 상태 코드와 함께 Retry-After, X-RateLimit-* 헤더가 반환됩니다.",
-        "paragraph2": "업로드 확인/로그인과 같은 민감 엔드포인트는 별도 정책이 적용될 수 있습니다.",
+        "paragraph2": "벌크 presign과 confirm은 IP 및 API 키·프로젝트 쌍마다 별도 한도를 공유하며, 배치당 1회로 계산합니다. OCI PUT은 별도 IP 한도가 적용되며 웹 프로세스당 최대 {maxConcurrent}개를 동시에 처리합니다. 동시 처리 한도에 도달한 PUT은 429와 Retry-After에 {retryAfter}초를 담아 반환합니다.",
         "bullet1": "한도 초과 시 즉시 재시도하지 말고 Retry-After를 준수하세요.",
         "bullet2": "클라이언트에서 지수 백오프(Exponential Backoff)를 적용하세요.",
         "bullet3": "서버 응답의 X-RateLimit-Remaining 값을 모니터링하세요.",
@@ -444,7 +444,13 @@
             "scope": "기본 API 엔드포인트 (/api/v1/*)"
           },
           "uploadConfirm": {
-            "scope": "업로드 확인 (POST /api/v1/projects/{projectId}/files/confirm)"
+            "scope": "단건 presign 및 confirm"
+          },
+          "bulkUpload": {
+            "scope": "벌크 presign 및 confirm"
+          },
+          "uploadPut": {
+            "scope": "OCI 파일 PUT (/api/uploads/{fileId})"
           },
           "login": {
             "scope": "대시보드 로그인 (/api/auth/login)"
@@ -847,6 +853,14 @@
           "summary": "파일 삭제",
           "description": "파일을 삭제하고 원본과 변환 파일의 OCI·R2 스토리지 정리를 예약합니다."
         },
+        "bulkPresign": {
+          "summary": "벌크 업로드 URL 발급",
+          "description": "파일 1~{maxItems}개를 예약한 뒤 각 URL에 PUT으로 업로드합니다. 프로젝트 내에서 고유하고 재시도에도 동일한 item_id를 사용하세요. 같은 항목은 기존 파일 ID와 최초 URL 유효 기간({urlTtlSeconds}초)을 유지합니다. 확정된 항목은 already_confirmed를 반환합니다. item_id는 프로젝트 삭제까지 유지됩니다. PUT이 성공했고 예약이 남아 있으면 URL 만료 후에도 확정할 수 있습니다. 만료되거나 삭제된 예약으로 다시 업로드하려면 새 item_id를 사용하세요."
+        },
+        "bulkConfirm": {
+          "summary": "벌크 업로드 확정",
+          "description": "PUT이 완료된 파일 1~{maxItems}개를 확정합니다. 요청 순서대로 항목별 성공 또는 오류를 반환합니다. 같은 파일 ID로 재요청하거나 실패 항목만 다시 요청할 수 있습니다. 파일별 이미지 변환 옵션은 최대 5개이며 처음 접수한 옵션을 유지합니다. QUEUED 또는 RUNNING은 원본이 등록됐고 변환이 진행 중인 상태입니다. 최신 상태와 변환 결과는 파일 조회 API에서 확인하세요."
+        },
         "bulkDelete": {
           "summary": "파일 일괄 삭제",
           "description": "파일 1~100개를 하나의 트랜잭션으로 삭제하고 OCI·R2 객체의 일괄 정리를 예약합니다. 중복 ID는 한 번만 처리합니다. 파일이 없거나 다른 프로젝트에 속하면 전체 요청을 거부합니다. POST 요청이지만 API 키의 삭제 권한이 필요합니다."
@@ -879,7 +893,7 @@
         "fileSize": "파일 크기 (bytes)",
         "width": "(이미지 전용) 원본 이미지 너비 (px)",
         "height": "(이미지 전용) 원본 이미지 높이 (px)",
-        "presignedUrl": "OCI에 직접 업로드할 수 있는 Presigned URL",
+        "presignedUrl": "PUT 업로드 URL. R2는 스토리지에, OCI는 Leemage를 통해 업로드합니다.",
         "objectName": "OCI 객체 경로",
         "objectUrl": "업로드 완료 후 객체 URL",
         "fileId": "생성된 파일 ID",

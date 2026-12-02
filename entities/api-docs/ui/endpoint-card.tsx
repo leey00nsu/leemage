@@ -9,7 +9,7 @@ import { ApiEndpoint } from "../model/types";
 import { AppButton } from "@/shared/ui/app/app-button";
 import { AppMethodBadge } from "@/shared/ui/app/app-method-badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/shared/ui/tabs";
-import { getRateLimitConfigForPath } from "@/shared/config/rate-limit";
+import type { RateLimitPolicy } from "@/shared/config/rate-limit";
 import { CodeBlock } from "@/shared/ui/code-block";
 import {
   AppTable,
@@ -22,6 +22,7 @@ import {
 
 interface EndpointCardProps {
   endpoint: ApiEndpoint;
+  rateLimit: RateLimitPolicy;
 }
 
 function getPermissionTone(permission: ApiEndpoint["requiredPermission"]): string {
@@ -40,7 +41,7 @@ function getPermissionTone(permission: ApiEndpoint["requiredPermission"]): strin
   return "bg-slate-100 text-slate-700 ring-slate-600/20 dark:bg-slate-800 dark:text-slate-300";
 }
 
-export function EndpointCard({ endpoint }: EndpointCardProps) {
+export function EndpointCard({ endpoint, rateLimit }: EndpointCardProps) {
   const t = useTranslations("EndpointCard");
   const [activeResponseStatus, setActiveResponseStatus] = useState(
     endpoint.responses[0]?.status.toString() ?? "",
@@ -73,7 +74,6 @@ export function EndpointCard({ endpoint }: EndpointCardProps) {
     ? t(`permissions.${endpoint.requiredPermission}`)
     : t("permissions.unknown");
   const displayPath = endpoint.fullPath || endpoint.path;
-  const rateLimit = getRateLimitConfigForPath(displayPath);
   const windowSeconds = Math.floor(rateLimit.windowMs / 1000);
   const blockSeconds = Math.floor(rateLimit.blockDurationMs / 1000);
 
@@ -122,7 +122,7 @@ export function EndpointCard({ endpoint }: EndpointCardProps) {
           </span>
         </div>
         <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-          {endpoint.description || t("noDescription")}
+          {endpoint.details || endpoint.description || t("noDescription")}
         </p>
       </section>
 

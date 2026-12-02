@@ -144,14 +144,15 @@ export class OCIStorageAdapter implements StorageAdapter {
     contentLength: number,
   ) {
     const { client, ...location } = await this.readContext();
-    await client.putObject({
+    const { withOciUploadTimeout } = await import("@/lib/oci");
+    await withOciUploadTimeout(contentLength, () => client.putObject({
       ...location,
       objectName,
       putObjectBody: body,
       contentType,
       contentLength,
       ifNoneMatch: "*",
-    });
+    }));
   }
 
   async deleteObject(objectName: string): Promise<void> {

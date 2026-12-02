@@ -428,7 +428,7 @@
         "title": "Rate Limits",
         "summary": "API requests are rate-limited for platform stability.",
         "paragraph1": "When the limit is exceeded, the API returns HTTP 429 with Retry-After and X-RateLimit-* headers.",
-        "paragraph2": "Sensitive endpoints such as login and upload confirmation can use stricter policies.",
+        "paragraph2": "Bulk presign and confirm share a separate limit, applied both per IP and per API key/project pair. Each batch counts once. OCI PUT requests use a separate per-IP limit and allow up to {maxConcurrent} active uploads per web process. If all slots are busy, the PUT returns 429 with Retry-After set to {retryAfter} seconds.",
         "bullet1": "Honor Retry-After before retrying requests",
         "bullet2": "Use exponential backoff in clients",
         "bullet3": "Monitor X-RateLimit-Remaining in responses",
@@ -444,7 +444,13 @@
             "scope": "Default API endpoints (/api/v1/*)"
           },
           "uploadConfirm": {
-            "scope": "Upload confirm (POST /api/v1/projects/{projectId}/files/confirm)"
+            "scope": "Single-file presign and confirm"
+          },
+          "bulkUpload": {
+            "scope": "Bulk presign and confirm"
+          },
+          "uploadPut": {
+            "scope": "OCI file PUT (/api/uploads/{fileId})"
           },
           "login": {
             "scope": "Dashboard login (/api/auth/login)"
@@ -841,11 +847,19 @@
         },
         "confirm": {
           "summary": "Confirm Upload",
-          "description": "Call this after direct upload to OCI to create a file record in the database. For image files, you can request transformation processing with the variants option. Use this in the manual step-by-step upload flow; in most cases, client.files.upload() makes direct calls unnecessary."
+          "description": "Call this after PUT succeeds to register the original file. For image files, you can request transformation processing with the variants option. Use this in the manual step-by-step upload flow; in most cases, client.files.upload() makes direct calls unnecessary."
         },
         "delete": {
           "summary": "Delete File",
           "description": "Delete a file and queue its original and variant objects for OCI/R2 storage cleanup."
+        },
+        "bulkPresign": {
+          "summary": "Reserve uploads in bulk",
+          "description": "Reserve 1–{maxItems} files, then PUT each file to its upload URL. Use a stable item_id per project. Retrying the same item keeps its file ID and original URL lifetime of {urlTtlSeconds} seconds. Confirmed items return already_confirmed. Item IDs remain reserved until the project is deleted. If PUT already succeeded, you can confirm after URL expiry while the reservation exists. To upload again after expiry or removal, use a new item_id."
+        },
+        "bulkConfirm": {
+          "summary": "Confirm uploads in bulk",
+          "description": "Confirm 1–{maxItems} files after PUT. The response contains one success or error per item in request order. Reuse file IDs for retries or retry only failed items. The first accepted confirm fixes up to 5 image variants per file. QUEUED or RUNNING means the original is registered and variants are processing. Use GET file for the latest status and generated variants."
         },
         "bulkDelete": {
           "summary": "Delete Multiple Files",
@@ -879,7 +893,7 @@
         "fileSize": "File size (bytes)",
         "width": "(Image only) Original image width (px)",
         "height": "(Image only) Original image height (px)",
-        "presignedUrl": "Presigned URL for direct upload to OCI",
+        "presignedUrl": "PUT upload URL. R2 uploads go to storage and OCI uploads go through Leemage.",
         "objectName": "OCI object path",
         "objectUrl": "Object URL after upload completion",
         "fileId": "Generated file ID",

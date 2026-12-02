@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
 import { getApiDocsData } from "@/entities/api-docs/model/data";
 import { toAbsoluteUrl } from "@/shared/config/site-url";
+import { rateLimitSettings } from "@/lib/config/rate-limit";
 import {
   ActiveItemKey,
   flattenApiDocs,
@@ -167,6 +168,11 @@ export async function getApiDocsRenderData({
   return {
     activeItemKey,
     apiDocsData,
+    limits: {
+      policies: rateLimitSettings.policies,
+      ociPutMaxConcurrent: rateLimitSettings.ociPutMaxConcurrent,
+      ociPutBusyRetryAfterSeconds: rateLimitSettings.ociPutBusyRetryAfterSeconds,
+    },
     jsonLd: {
       "@context": "https://schema.org",
       "@type": "TechArticle",

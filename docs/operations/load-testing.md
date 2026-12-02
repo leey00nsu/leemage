@@ -6,7 +6,7 @@
 
 staging DB에 최소 100개 프로젝트와 대상 프로젝트당 1,000개 정도의 파일을 준비하면 pagination과 집계 query를 함께 검증할 수 있습니다. 테스트 머신과 서버는 분리합니다.
 
-API read limit은 key 하나당 100 requests/minute입니다. rate limiter가 아니라 서버 용량을 보려면 예상 요청 수를 key별 100회 이하로 분산해야 합니다. 30초 기본 실행 기준 권장 key 수는 10 RPS 3개, 50 RPS 15개, 100 RPS 30개, burst 500은 5개입니다. 부족하면 429 threshold가 의도적으로 실패합니다.
+일반 API의 기본 한도는 API 키 및 IP별 60초당 100회입니다. 서버 용량을 측정하려면 배포 환경의 `RATE_LIMIT_API_MAX_REQUESTS`와 `RATE_LIMIT_API_WINDOW_SECONDS`에 맞춰 요청을 분산합니다. 기본 한도와 30초 실행 기준 API 키 수는 10 RPS에 3개, 50 RPS에 15개, 100 RPS에 30개, burst 500에 5개입니다. 동일 IP의 전체 요청에도 한도가 적용됩니다.
 
 ```bash
 export BASE_URL=https://staging-leemage.example.com

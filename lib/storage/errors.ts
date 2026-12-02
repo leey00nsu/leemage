@@ -49,6 +49,19 @@ export class StorageError extends Error {
   }
 }
 
+export function isStorageObjectNotFound(error: unknown): boolean {
+  if (error instanceof StorageError) {
+    return error.code === StorageErrorCode.OBJECT_NOT_FOUND;
+  }
+  if (!error || typeof error !== "object") return false;
+
+  const response = error as {
+    statusCode?: number;
+    $metadata?: { httpStatusCode?: number };
+  };
+  return response.statusCode === 404 || response.$metadata?.httpStatusCode === 404;
+}
+
 /**
  * Translates provider-specific errors into user-friendly StorageError instances.
  * Ensures no internal details leak to users.

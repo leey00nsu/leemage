@@ -20,6 +20,8 @@ const OPERATION_ID_MAP: Record<string, string> = {
   "DELETE /projects/{projectId}": "projects.delete",
   "POST /projects/{projectId}/files/presign": "files.presign",
   "POST /projects/{projectId}/files/confirm": "files.confirm",
+  "POST /projects/{projectId}/files/bulk-presign": "files.bulkPresign",
+  "POST /projects/{projectId}/files/bulk-confirm": "files.bulkConfirm",
   "POST /projects/{projectId}/files/bulk-delete": "files.bulkDelete",
   "DELETE /projects/{projectId}/files/{fileId}": "files.delete",
 };
@@ -33,6 +35,8 @@ const RESPONSE_TRANSLATION_KEY_MAP: Record<string, string> = {
     "apiDocs.responses.presignSuccess",
   "POST /projects/{projectId}/files/confirm 201":
     "apiDocs.responses.confirmSuccess",
+  "POST /projects/{projectId}/files/bulk-presign 404": "apiDocs.errors.notFound.project",
+  "POST /projects/{projectId}/files/bulk-confirm 404": "apiDocs.errors.notFound.project",
   "DELETE /projects/{projectId}/files/{fileId} 200":
     "apiDocs.responses.fileDeleted",
   "POST /projects/{projectId}/files/bulk-delete 200":
@@ -299,6 +303,7 @@ function transformOperation(
 
   // 엔드포인트 설명 번역
   const summaryKey = getEndpointTranslationKey(method, path, "summary");
+  const detailsKey = getEndpointTranslationKey(method, path, "description");
 
   let description = operation.summary || operation.description || "";
   if (t && summaryKey) {
@@ -309,11 +314,17 @@ function transformOperation(
     }
   }
 
+  const localizedDetails = t && detailsKey ? t(detailsKey) : undefined;
+  const details = localizedDetails && localizedDetails !== detailsKey
+    ? localizedDetails
+    : operation.description;
+
   return {
     method: normalizedMethod,
     path: path,
     fullPath: joinEndpointPath(basePath, path),
     description,
+    details,
     auth: hasAuth ?? false,
     requiredPermission,
     deprecated: operation.deprecated,

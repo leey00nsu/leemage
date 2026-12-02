@@ -6,13 +6,20 @@ import {
   presignResponseSchema,
   confirmRequestSchema,
   confirmResponseSchema,
+  bulkPresignRequestSchema,
+  bulkPresignResponseSchema,
+  bulkConfirmRequestSchema,
+  bulkConfirmResponseSchema,
   deleteFilesRequestSchema,
 } from "../schemas/files";
+import { RATE_LIMIT_CONFIG, rateLimitSettings } from "@/lib/config/rate-limit";
+import { storageTimeouts } from "@/lib/config/storage-timeouts";
 import { projectIdParamSchema } from "../schemas/projects";
 import {
   errorResponseSchema,
   unauthorizedErrorSchema,
   fileNotFoundErrorSchema,
+  projectNotFoundErrorSchema,
   serverErrorSchema,
   badRequestErrorSchema,
   messageResponseSchema,
@@ -25,7 +32,7 @@ registry.registerPath({
   tags: ["Files"],
   summary: "Generate presigned URL",
   description:
-    "Generate a presigned URL for file upload. Clients upload directly to the project storage provider (OCI/R2). The project file limit and server ceiling apply.",
+    "Generate an upload URL for a PUT request. R2 uploads go to storage and OCI uploads go through Leemage. The project file limit and server ceiling apply.",
   security: [{ bearerAuth: [] }],
   request: {
     params: projectIdParamSchema,
@@ -89,7 +96,7 @@ registry.registerPath({
   tags: ["Files"],
   summary: "Confirm upload",
   description:
-    "Confirm after direct upload to OCI/R2. Image variants and video thumbnails are processed by a durable background worker. Poll GET file for processingStatus.",
+    "Confirm after the PUT upload succeeds. Image variants and video thumbnails are processed by a durable background worker. Poll GET file for processingStatus.",
   security: [{ bearerAuth: [] }],
   request: {
     params: projectIdParamSchema,
@@ -177,6 +184,141 @@ registry.registerPath({
         },
       },
     },
+  },
+});
+
+const bulkLimit = RATE_LIMIT_CONFIG.bulkUpload;
+const putLimit = RATE_LIMIT_CONFIG.uploadPut;
+const bulkRateLimitDescription =
+  `Bulk presign and confirm share ${bulkLimit.maxRequests} requests per ${bulkLimit.windowMs / 1000} seconds per IP ` +
+  `and per API key/project pair. Each batch counts once. OCI upload URLs use a separate ` +
+  `PUT limit of ${putLimit.maxRequests} requests per ${putLimit.windowMs / 1000} seconds per IP and ` +
+  `${rateLimitSettings.ociPutMaxConcurrent} concurrent uploads per web process. Honor Retry-After on HTTP 429.`;
+
+const bulkUploadResponses = {
+  400: { description: "Invalid batch envelope or duplicate item identifiers", content: { "application/json": { schema: badRequestErrorSchema } } },
+  401: { description: "Authentication failed", content: { "application/json": { schema: unauthorizedErrorSchema } } },
+  403: { description: "Write permission required", content: { "application/json": { schema: errorResponseSchema } } },
+  404: { description: "Project not found", content: { "application/json": { schema: projectNotFoundErrorSchema } } },
+  429: {
+    description: "Batch rate limit exceeded. Retry the same request after the indicated delay.",
+    headers: {
+      "Retry-After": {
+        description: "Seconds until the request may be retried.",
+        required: true,
+        schema: { type: "integer" as const, minimum: 1 },
+      },
+    },
+    content: { "application/json": { schema: errorResponseSchema } },
+  },
+  500: { description: "Batch service unavailable", content: { "application/json": { schema: serverErrorSchema } } },
+};
+
+registry.registerPath({
+  method: "post",
+  path: "/projects/{projectId}/files/bulk-presign",
+  operationId: "bulkPresign",
+  tags: ["Files"],
+  summary: "Reserve uploads in bulk",
+  description:
+    `Reserve 1–${rateLimitSettings.bulkMaxItems} files and PUT each file to its upload URL. ` +
+    `Use a stable item_id per project. Matching retries reuse the file ID and original URL lifetime (${storageTimeouts.uploadUrlTtlSeconds} seconds). ` +
+    "Presign returns already_confirmed without a URL for a confirmed item. Item IDs stay reserved until the project is deleted. " +
+    "An uploaded file can be confirmed after URL expiry while its reservation exists. " +
+    "Use a new item_id when you need a new upload after expiry or removal. " + bulkRateLimitDescription,
+  security: [{ bearerAuth: [] }],
+  request: {
+    params: projectIdParamSchema,
+    body: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: bulkPresignRequestSchema,
+          example: {
+            items: [{ item_id: "generation-123:0", fileName: "image.png", contentType: "image/png", fileSize: 102400 }],
+          },
+        },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "One result per item in request order. Successful reservations and errors can coexist.",
+      content: {
+        "application/json": {
+          schema: bulkPresignResponseSchema,
+          example: {
+            results: [
+              {
+                index: 0,
+                item_id: "generation-123:0",
+                status: "upload_ready",
+                fileId: "file5678efgh",
+                presignedUrl: "https://example.com/upload-url",
+                expiresAt: "2026-12-02T12:15:00.000Z",
+              },
+            ],
+          },
+        },
+      },
+    },
+    ...bulkUploadResponses,
+  },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/projects/{projectId}/files/bulk-confirm",
+  operationId: "bulkConfirm",
+  tags: ["Files"],
+  summary: "Confirm uploads in bulk",
+  description:
+    `Confirm 1–${rateLimitSettings.bulkMaxItems} files after their PUT requests succeed. ` +
+    "Each file can supply up to five image variant options. Results are independent. " +
+    "Replay a file ID to read its current status. The first accepted confirmation fixes its variants. " +
+    "QUEUED or RUNNING means the original is registered and variants are still processing. " +
+    "Use GET file for the latest status and generated variants. " +
+    "The endpoint returns after checking each file with its storage provider, so large batches may need a longer request timeout. " +
+    bulkRateLimitDescription,
+  security: [{ bearerAuth: [] }],
+  request: {
+    params: projectIdParamSchema,
+    body: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: bulkConfirmRequestSchema,
+          example: {
+            items: [
+              { fileId: "file5678efgh", variants: [{ sizeLabel: "max800", format: "webp" }] },
+              { fileId: "file5678ijkl" },
+            ],
+          },
+        },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "One result per item in request order. Confirmed files and errors can coexist.",
+      content: {
+        "application/json": {
+          schema: bulkConfirmResponseSchema,
+          example: {
+            results: [
+              { index: 0, fileId: "file5678efgh", status: "confirmed", processingStatus: "QUEUED" },
+              {
+                index: 1,
+                fileId: "file5678ijkl",
+                status: "error",
+                error: { code: "UPLOAD_NOT_FOUND", message: "Upload the file before confirming.", retryable: true },
+              },
+            ],
+          },
+        },
+      },
+    },
+    ...bulkUploadResponses,
   },
 });
 

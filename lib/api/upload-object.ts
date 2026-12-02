@@ -5,6 +5,9 @@ import { prisma } from "@/lib/prisma";
 import { StorageFactory } from "@/lib/storage";
 import { fromPrismaStorageProvider } from "@/lib/storage/utils";
 import { apiLogger, getSafeErrorMetadata } from "@/lib/logging/secure-logger";
+import { rateLimitSettings } from "@/lib/config/rate-limit";
+
+let activeUploads = 0;
 
 function tokenMatches(token: string, expectedHash: string) {
   const actual = Buffer.from(
@@ -94,6 +97,17 @@ export async function uploadObjectHandler(
     );
   }
 
+  if (activeUploads >= rateLimitSettings.ociPutMaxConcurrent) {
+    return NextResponse.json(
+      { code: "RATE_LIMIT_EXCEEDED", message: "Upload capacity reached. Please retry." },
+      {
+        status: 429,
+        headers: { "Retry-After": String(rateLimitSettings.ociPutBusyRetryAfterSeconds) },
+      },
+    );
+  }
+
+  activeUploads++;
   try {
     const adapter = await StorageFactory.getAdapter(
       fromPrismaStorageProvider(file.project.storageProvider),
@@ -118,5 +132,7 @@ export async function uploadObjectHandler(
       { message: "File upload failed." },
       { status: 502 },
     );
+  } finally {
+    activeUploads--;
   }
 }

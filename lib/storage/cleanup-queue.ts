@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { StorageFactory } from "@/lib/storage/factory";
 import { fromPrismaStorageProvider } from "@/lib/storage/utils";
 import { MAX_DELETE_OBJECTS } from "@/lib/storage/adapter";
+import { storageTimeouts } from "@/lib/config/storage-timeouts";
 
 const MAX_ATTEMPTS = 5;
 
@@ -26,13 +27,20 @@ export async function enqueueOwnedObjects(
       : "fileIds" in target
         ? Prisma.sql`"File".id IN (${Prisma.join(target.fileIds)})`
       : Prisma.sql`"File"."projectId" = ${target.projectId}`;
+  const safeDeleteAt = Prisma.sql`
+    GREATEST(
+      NOW(),
+      "File"."createdAt" + INTERVAL '20 minutes',
+      "File"."uploadExpiresAt" + ${storageTimeouts.uploadStagingGraceMs}::bigint * INTERVAL '1 millisecond'
+    )
+  `;
 
   await tx.$executeRaw(Prisma.sql`
     WITH raw_objects AS (
       SELECT
         "Project"."storageProvider" AS provider,
         "File"."objectName" AS "objectName",
-        GREATEST(NOW(), "File"."createdAt" + INTERVAL '20 minutes') AS "availableAt"
+        ${safeDeleteAt} AS "availableAt"
       FROM "File"
       INNER JOIN "Project" ON "Project".id = "File"."projectId"
       WHERE ${condition} AND "File"."objectName" IS NOT NULL
@@ -42,7 +50,7 @@ export async function enqueueOwnedObjects(
       SELECT
         "Project"."storageProvider" AS provider,
         "File"."uploadObjectName" AS "objectName",
-        GREATEST(NOW(), "File"."createdAt" + INTERVAL '20 minutes') AS "availableAt"
+        ${safeDeleteAt} AS "availableAt"
       FROM "File"
       INNER JOIN "Project" ON "Project".id = "File"."projectId"
       WHERE ${condition} AND "File"."uploadObjectName" IS NOT NULL

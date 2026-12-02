@@ -19,6 +19,9 @@ import { reservePendingUpload } from "@/lib/api/storage-quota";
 import { attachResponseLogMetadata } from "@/lib/api/request-log-metadata";
 import { apiLogger, getSafeErrorMetadata } from "@/lib/logging/secure-logger";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import type { File } from "@/lib/generated/prisma";
+import type { StorageAdapter } from "@/lib/storage";
+import { storageTimeouts } from "@/lib/config/storage-timeouts";
 
 export type PresignRequest = z.infer<typeof presignRequestSchema>;
 
@@ -86,91 +89,19 @@ export async function presignHandler(
       );
     }
 
-    const { fileName, contentType, fileSize, width, height } = parseResult.data;
+    const data = parseResult.data;
+    const validation = validatePresignFile(data, project.maxUploadBytes);
+    if (validation) return validation;
 
-    // 파일명 검증 (Requirement 4.2, 4.3)
-    const fileNameValidation = validateFileName(fileName);
-    if (!fileNameValidation.valid) {
-      return NextResponse.json(
-        {
-          message: fileNameValidation.errors[0] || "Invalid file name.",
-        },
-        { status: 400 },
-      );
-    }
-
-    // Content-Type과 확장자 일치 검증 (Requirement 4.1)
-    if (!validateContentTypeExtension(contentType, fileName)) {
-      return NextResponse.json(
-        { message: "File type does not match the extension." },
-        { status: 400 },
-      );
-    }
-
-    // 파일 크기 검증
-    const sizeError = uploadLimitError(fileSize, project.maxUploadBytes);
-    if (sizeError) return sizeError;
-
-    // 파일 ID 및 객체 이름 생성
-    const fileId = cuid();
-    const isImage = isImageMimeType(contentType);
-    const extension = getFileExtension(fileName) || "bin";
-
-    if (isImage) {
-      const imageSizeError = imageUploadLimitError(
-        fileSize,
-        project.maxUploadBytes,
-      );
-      if (imageSizeError) return imageSizeError;
-    }
-
-    if (
-      isImage &&
-      ((width !== undefined && height === undefined) ||
-        (width === undefined && height !== undefined))
-    ) {
-      return NextResponse.json(
-        {
-          message:
-            "For image uploads, width and height must be provided together.",
-        },
-        { status: 400 },
-      );
-    }
-
-    const finalObjectName = isImage
-      ? width !== undefined && height !== undefined
-        ? `${projectId}/${fileId}-${width}x${height}-${extension}.${extension}`
-        : `${projectId}/${fileId}-source-${extension}.${extension}`
-      : `${projectId}/${fileId}.${extension}`;
-    const uploadObjectName = `${finalObjectName}.upload-${randomUUID()}`;
-    const uploadExpiresAt = new Date(Date.now() + 15 * 60 * 1000);
+    const { fileName, contentType, fileSize } = data;
     const uploadToken =
-      project.storageProvider === "OCI"
-        ? randomBytes(32).toString("base64url")
-        : null;
-    const uploadTokenHash = uploadToken
-      ? createHash("sha256").update(uploadToken).digest("hex")
-      : null;
+      project.storageProvider === "OCI" ? randomBytes(32).toString("base64url") : null;
+    const file = createPendingUpload(projectId, data, () => uploadToken);
+    const storageAdapter = await StorageFactory.getAdapter(
+      fromPrismaStorageProvider(project.storageProvider),
+    );
 
-    // 프로젝트의 스토리지 프로바이더에 맞는 어댑터 가져오기
-    const storageProvider = fromPrismaStorageProvider(project.storageProvider);
-    const storageAdapter = await StorageFactory.getAdapter(storageProvider);
-
-    const reservation = await reservePendingUpload(project.storageProvider, {
-      id: fileId,
-      name: fileName,
-      mimeType: contentType,
-      isImage,
-      size: fileSize,
-      objectName: finalObjectName,
-      uploadObjectName,
-      uploadTokenHash,
-      uploadExpiresAt,
-      status: "PENDING",
-      variants: [],
-      projectId,
-    });
+    const reservation = await reservePendingUpload(project.storageProvider, file);
     if (!reservation.allowed) {
       return NextResponse.json(
         {
@@ -182,44 +113,22 @@ export async function presignHandler(
       );
     }
 
-    let parResult;
+    let payload;
     try {
-      parResult = uploadToken
-        ? {
-            presignedUrl: new URL(
-              `/api/uploads/${fileId}?token=${encodeURIComponent(uploadToken)}`,
-              request.url,
-            ).toString(),
-            objectUrl: storageAdapter.getObjectUrl(finalObjectName),
-            expiresAt: uploadExpiresAt,
-          }
-        : await storageAdapter.createPresignedUploadUrl({
-            objectName: uploadObjectName,
-            contentType,
-            contentLength: fileSize,
-            expiresInMinutes: 15,
-          });
+      payload = await signPendingUpload(request.url, storageAdapter, file, uploadToken);
     } catch (error) {
       await prisma.file.deleteMany({
-        where: { id: fileId, status: "PENDING" },
+        where: { id: file.id, status: "PENDING" },
       });
       throw error;
     }
-
-    const payload: PresignResponse = {
-      presignedUrl: parResult.presignedUrl,
-      objectName: uploadObjectName,
-      objectUrl: storageAdapter.getObjectUrl(finalObjectName),
-      fileId,
-      expiresAt: parResult.expiresAt.toISOString(),
-    };
 
     const response = NextResponse.json(payload, { status: 200 });
     attachResponseLogMetadata(response, {
       fileName,
       fileSize,
       contentType,
-      fileType: isImage ? "image" : "other",
+      fileType: file.isImage ? "image" : "other",
     });
     return response;
   } catch (error) {
@@ -229,4 +138,101 @@ export async function presignHandler(
       { status: 500 },
     );
   }
+}
+
+
+export function validatePresignFile(
+  { fileName, contentType, fileSize }: PresignRequest,
+  maxUploadBytes: number,
+) {
+  const name = validateFileName(fileName);
+  if (!name.valid) {
+    return NextResponse.json(
+      { message: name.errors[0] || "Invalid file name." },
+      { status: 400 },
+    );
+  }
+  if (!validateContentTypeExtension(contentType, fileName)) {
+    return NextResponse.json(
+      { message: "File type does not match the extension." },
+      { status: 400 },
+    );
+  }
+
+  return uploadLimitError(fileSize, maxUploadBytes) ??
+    (isImageMimeType(contentType) ? imageUploadLimitError(fileSize, maxUploadBytes) : null);
+}
+
+export function hashUploadToken(token: string) {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+export function createPendingUpload(
+  projectId: string,
+  { fileName, contentType, fileSize, width, height }: PresignRequest,
+  getToken: (uploadObjectName: string) => string | null,
+) {
+  const id = cuid();
+  const isImage = isImageMimeType(contentType);
+  const extension = getFileExtension(fileName) || "bin";
+  const dimensions = width !== undefined && height !== undefined
+    ? `${width}x${height}`
+    : "source";
+  const objectName = isImage
+    ? `${projectId}/${id}-${dimensions}-${extension}.${extension}`
+    : `${projectId}/${id}.${extension}`;
+  const uploadObjectName = `${objectName}.upload-${randomUUID()}`;
+  const token = getToken(uploadObjectName);
+
+  return {
+    id,
+    name: fileName,
+    mimeType: contentType,
+    isImage,
+    size: fileSize,
+    objectName,
+    uploadObjectName,
+    uploadTokenHash: token ? hashUploadToken(token) : null,
+    uploadExpiresAt: new Date(Date.now() + storageTimeouts.uploadUrlTtlSeconds * 1000),
+    status: "PENDING" as const,
+    variants: [],
+    projectId,
+  };
+}
+
+type SignableUpload = Pick<File, "id" | "mimeType" | "size"> & {
+  objectName: string;
+  uploadObjectName: string;
+  uploadExpiresAt: Date;
+};
+
+export async function signPendingUpload(
+  requestUrl: string,
+  adapter: StorageAdapter,
+  file: SignableUpload,
+  token: string | null,
+): Promise<PresignResponse> {
+  const { id, objectName, uploadObjectName, uploadExpiresAt } = file;
+  const result = token
+    ? {
+        presignedUrl: new URL(
+          `/api/uploads/${id}?token=${encodeURIComponent(token)}`,
+          requestUrl,
+        ).toString(),
+        expiresAt: uploadExpiresAt,
+      }
+    : await adapter.createPresignedUploadUrl({
+        objectName: uploadObjectName,
+        contentType: file.mimeType,
+        contentLength: file.size,
+        expiresAt: uploadExpiresAt,
+      });
+
+  return {
+    presignedUrl: result.presignedUrl,
+    objectName: uploadObjectName,
+    objectUrl: adapter.getObjectUrl(objectName),
+    fileId: id,
+    expiresAt: result.expiresAt.toISOString(),
+  };
 }

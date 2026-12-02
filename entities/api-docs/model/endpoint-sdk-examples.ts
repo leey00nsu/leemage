@@ -10,6 +10,30 @@ interface SdkExampleData {
 }
 
 // 엔드포인트 경로 + 메서드 → SDK 예시 코드 매핑
+const bulkUploadExamples: Record<string, SdkExampleData> = {
+  "POST:/api/v1/projects/{projectId}/files/bulk-presign": {
+    language: "typescript",
+    code: `const { results } = await client.files.bulkPresign(projectId, {
+  items: files.map((file, index) => ({
+    item_id: generationId + ":" + index,
+    fileName: file.name,
+    contentType: file.type,
+    fileSize: file.size,
+  })),
+});`,
+  },
+  "POST:/api/v1/projects/{projectId}/files/bulk-confirm": {
+    language: "typescript",
+    code: `const { results } = await client.files.bulkConfirm(projectId, {
+  items: uploadedFileIds.map((fileId) => ({
+    fileId,
+    variants: [{ sizeLabel: "max800", format: "webp" }],
+  })),
+});
+const failed = results.filter((item) => item.status === "error");`,
+  },
+};
+
 const endpointSdkExamplesKo: Record<string, SdkExampleData> = {
   "GET:/api/v1/projects": {
     language: "typescript",
@@ -163,5 +187,6 @@ export function getEndpointSdkExample(
       : `${method}:/api/v1${normalizedPath}`;
   const examples =
     locale === "ko" ? endpointSdkExamplesKo : endpointSdkExamplesEn;
-  return examples[key] || examples[normalizedKey] || examples[prefixedKey] || null;
+  return examples[key] || examples[normalizedKey] || examples[prefixedKey] ||
+    bulkUploadExamples[prefixedKey] || null;
 }

@@ -1,6 +1,7 @@
 // Main Client
 export { LeemageClient } from "./client";
 export type { LeemageClientOptions } from "./client";
+export type { LeemageTimeouts } from "./utils/timeouts";
 
 // Resources
 export { ProjectsResource } from "./resources/projects";
@@ -27,9 +28,18 @@ export type {
   PresignResponse,
   ConfirmRequest,
   ConfirmResponse,
+  BulkPresignItem,
+  BulkPresignRequest,
+  BulkPresignResponse,
+  BulkConfirmItem,
+  BulkConfirmRequest,
+  BulkConfirmResponse,
+  BulkUploadError,
   DeleteFilesRequest,
   // Upload
   UploadOptions,
+  PutUploadOptions,
+  RequestDeadlineOptions,
   UploadProgress,
   UploadableFile,
   // Common Responses

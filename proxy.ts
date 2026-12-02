@@ -5,29 +5,13 @@ import createMiddleware from "next-intl/middleware";
 import { routing } from "@/i18n/routing";
 import {
   applyRateLimitHeaders,
-  apiRateLimiter,
   createRateLimitResponse,
-  loginRateLimiter,
-  uploadRateLimiter,
+  rateLimiters,
 } from "@/lib/auth/rate-limiter";
 import { getRateLimitPolicyIdForPath } from "@/shared/config/rate-limit";
 import { getOrCreateRequestId } from "@/lib/observability/request-id";
 
 const intlMiddleware = createMiddleware(routing);
-
-function selectLimiter(pathname: string) {
-  const policyId = getRateLimitPolicyIdForPath(pathname);
-
-  if (policyId === "login") {
-    return loginRateLimiter;
-  }
-
-  if (policyId === "uploadConfirm") {
-    return uploadRateLimiter;
-  }
-
-  return apiRateLimiter;
-}
 
 function isExactOrSubPath(pathname: string, basePath: string) {
   return pathname === basePath || pathname.startsWith(`${basePath}/`);
@@ -61,7 +45,7 @@ export async function proxy(request: NextRequest) {
 
   // API 요청은 레이트 리밋만 적용하고 나머지는 패스
   if (isApiRoutePath(pathname)) {
-    const limiter = selectLimiter(pathname);
+    const limiter = rateLimiters[getRateLimitPolicyIdForPath(pathname)];
     const key = limiter.getKey(request);
     const result = limiter.check(`ip:${key}`);
 

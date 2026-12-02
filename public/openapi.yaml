@@ -228,7 +228,7 @@ components:
         presignedUrl:
           type: string
           format: uri
-          description: Presigned URL for direct upload to OCI
+          description: PUT upload URL. R2 uploads go to storage and OCI uploads go through Leemage.
           example: https://objectstorage.ap-seoul-1.oraclecloud.com/p/...
         objectName:
           type: string
@@ -582,6 +582,237 @@ components:
       type: array
       items:
         $ref: "#/components/schemas/ProjectListItemResponse"
+    BulkUploadError:
+      type: object
+      properties:
+        code:
+          type: string
+          enum:
+            - INVALID_ITEM
+            - FILE_SIZE_EXCEEDED
+            - QUOTA_EXCEEDED
+            - ITEM_CONFLICT
+            - RESERVATION_GONE
+            - UPLOAD_EXPIRED
+            - UPLOAD_NOT_FOUND
+            - FILE_NOT_FOUND
+            - UPLOAD_SIZE_MISMATCH
+            - UPLOAD_STATE_CONFLICT
+            - UPLOAD_UNAVAILABLE
+        message:
+          type: string
+        retryable:
+          type: boolean
+          description: Whether to retry this item with the same identifier after addressing the error.
+        limitBytes:
+          type: number
+        remaining:
+          type: number
+      required:
+        - code
+        - message
+        - retryable
+    BulkPresignResponse:
+      type: object
+      properties:
+        results:
+          type: array
+          items:
+            oneOf:
+              - type: object
+                properties:
+                  index:
+                    type: integer
+                    minimum: 0
+                    description: Zero-based index of the item in the request.
+                  fileId:
+                    type: string
+                  status:
+                    type: string
+                    enum:
+                      - upload_ready
+                  item_id:
+                    type: string
+                  presignedUrl:
+                    type: string
+                    format: uri
+                    description: PUT upload URL. R2 uploads go to storage and OCI uploads go through Leemage.
+                    example: https://objectstorage.ap-seoul-1.oraclecloud.com/p/...
+                  expiresAt:
+                    type: string
+                    format: date-time
+                    description: Presigned URL expiration time (ISO 8601)
+                    example: 2023-01-01T00:15:00.000Z
+                required:
+                  - index
+                  - fileId
+                  - status
+                  - item_id
+                  - presignedUrl
+                  - expiresAt
+              - type: object
+                properties:
+                  index:
+                    type: integer
+                    minimum: 0
+                    description: Zero-based index of the item in the request.
+                  fileId:
+                    type: string
+                  status:
+                    type: string
+                    enum:
+                      - already_confirmed
+                  item_id:
+                    type: string
+                required:
+                  - index
+                  - fileId
+                  - status
+                  - item_id
+              - type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                      - error
+                  index:
+                    type: integer
+                    minimum: 0
+                    description: Zero-based index of the item in the request.
+                  item_id:
+                    type: string
+                  fileId:
+                    type: string
+                  error:
+                    $ref: "#/components/schemas/BulkUploadError"
+                required:
+                  - status
+                  - index
+                  - error
+      required:
+        - results
+    BulkPresignItem:
+      type: object
+      properties:
+        fileName:
+          type: string
+          minLength: 1
+          description: Name of the file to upload
+          example: image.jpg
+        contentType:
+          type: string
+          minLength: 1
+          description: MIME type of the file
+          example: image/jpeg
+        fileSize:
+          type: integer
+          minimum: 1
+          description: File size (bytes)
+          example: 102400
+        width:
+          type: integer
+          minimum: 1
+          description: (Image only) Original image width in pixels. Provide with height to include exact resolution in objectName; when omitted, source placeholder naming is used.
+          example: 421
+        height:
+          type: integer
+          minimum: 1
+          description: (Image only) Original image height in pixels. Provide with width to include exact resolution in objectName; when omitted, source placeholder naming is used.
+          example: 524
+        item_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Stable client item ID, unique within this project. Reuse it on retries.
+          example: generation-123:0
+      required:
+        - fileName
+        - contentType
+        - fileSize
+        - item_id
+    BulkPresignRequest:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/BulkPresignItem"
+          minItems: 1
+          maxItems: 500
+      required:
+        - items
+    BulkConfirmResponse:
+      type: object
+      properties:
+        results:
+          type: array
+          items:
+            oneOf:
+              - type: object
+                properties:
+                  index:
+                    type: integer
+                    minimum: 0
+                    description: Zero-based index of the item in the request.
+                  fileId:
+                    type: string
+                  status:
+                    type: string
+                    enum:
+                      - confirmed
+                  processingStatus:
+                    type: string
+                required:
+                  - index
+                  - fileId
+                  - status
+                  - processingStatus
+              - type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                      - error
+                  index:
+                    type: integer
+                    minimum: 0
+                    description: Zero-based index of the item in the request.
+                  fileId:
+                    type: string
+                  error:
+                    $ref: "#/components/schemas/BulkUploadError"
+                required:
+                  - status
+                  - index
+                  - error
+      required:
+        - results
+    BulkConfirmItem:
+      type: object
+      properties:
+        fileId:
+          type: string
+          minLength: 1
+          maxLength: 128
+        variants:
+          type: array
+          items:
+            $ref: "#/components/schemas/VariantOption"
+          maxItems: 5
+          description: (Image only) Up to 5 image variant options to generate asynchronously
+      required:
+        - fileId
+    BulkConfirmRequest:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/BulkConfirmItem"
+          minItems: 1
+          maxItems: 500
+      required:
+        - items
     DeleteFilesRequest:
       type: object
       properties:
@@ -847,7 +1078,7 @@ paths:
       tags:
         - Files
       summary: Generate presigned URL
-      description: Generate a presigned URL for file upload. Clients upload directly to the project storage provider (OCI/R2). The project file limit and server ceiling apply.
+      description: Generate an upload URL for a PUT request. R2 uploads go to storage and OCI uploads go through Leemage. The project file limit and server ceiling apply.
       security:
         - bearerAuth: []
       parameters:
@@ -900,7 +1131,7 @@ paths:
       tags:
         - Files
       summary: Confirm upload
-      description: Confirm after direct upload to OCI/R2. Image variants and video thumbnails are processed by a durable background worker. Poll GET file for processingStatus.
+      description: Confirm after the PUT upload succeeds. Image variants and video thumbnails are processed by a durable background worker. Poll GET file for processingStatus.
       security:
         - bearerAuth: []
       parameters:
@@ -970,6 +1201,180 @@ paths:
                 $ref: "#/components/schemas/FileNotFoundError"
         "500":
           description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServerError"
+  /projects/{projectId}/files/bulk-presign:
+    post:
+      operationId: bulkPresign
+      tags:
+        - Files
+      summary: Reserve uploads in bulk
+      description: Reserve 1–500 files and PUT each file to its upload URL. Use a stable item_id per project. Matching retries reuse the file ID and original URL lifetime (900 seconds). Presign returns already_confirmed without a URL for a confirmed item. Item IDs stay reserved until the project is deleted. An uploaded file can be confirmed after URL expiry while its reservation exists. Use a new item_id when you need a new upload after expiry or removal. Bulk presign and confirm share 10 requests per 60 seconds per IP and per API key/project pair. Each batch counts once. OCI upload URLs use a separate PUT limit of 500 requests per 60 seconds per IP and 20 concurrent uploads per web process. Honor Retry-After on HTTP 429.
+      security:
+        - bearerAuth: []
+      parameters:
+        - schema:
+            type: string
+          required: true
+          description: Project ID
+          example: clq1234abcd
+          name: projectId
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BulkPresignRequest"
+            example:
+              items:
+                - item_id: generation-123:0
+                  fileName: image.png
+                  contentType: image/png
+                  fileSize: 102400
+      responses:
+        "200":
+          description: One result per item in request order. Successful reservations and errors can coexist.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BulkPresignResponse"
+              example:
+                results:
+                  - index: 0
+                    item_id: generation-123:0
+                    status: upload_ready
+                    fileId: file5678efgh
+                    presignedUrl: https://example.com/upload-url
+                    expiresAt: 2026-12-02T12:15:00.000Z
+        "400":
+          description: Invalid batch envelope or duplicate item identifiers
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequestError"
+        "401":
+          description: Authentication failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UnauthorizedError"
+        "403":
+          description: Write permission required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Project not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectNotFoundError"
+        "429":
+          description: Batch rate limit exceeded. Retry the same request after the indicated delay.
+          headers: &a2
+            Retry-After:
+              description: Seconds until the request may be retried.
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Batch service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServerError"
+  /projects/{projectId}/files/bulk-confirm:
+    post:
+      operationId: bulkConfirm
+      tags:
+        - Files
+      summary: Confirm uploads in bulk
+      description: Confirm 1–500 files after their PUT requests succeed. Each file can supply up to five image variant options. Results are independent. Replay a file ID to read its current status. The first accepted confirmation fixes its variants. QUEUED or RUNNING means the original is registered and variants are still processing. Use GET file for the latest status and generated variants. The endpoint returns after checking each file with its storage provider, so large batches may need a longer request timeout. Bulk presign and confirm share 10 requests per 60 seconds per IP and per API key/project pair. Each batch counts once. OCI upload URLs use a separate PUT limit of 500 requests per 60 seconds per IP and 20 concurrent uploads per web process. Honor Retry-After on HTTP 429.
+      security:
+        - bearerAuth: []
+      parameters:
+        - schema:
+            type: string
+          required: true
+          description: Project ID
+          example: clq1234abcd
+          name: projectId
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BulkConfirmRequest"
+            example:
+              items:
+                - fileId: file5678efgh
+                  variants:
+                    - sizeLabel: max800
+                      format: webp
+                - fileId: file5678ijkl
+      responses:
+        "200":
+          description: One result per item in request order. Confirmed files and errors can coexist.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BulkConfirmResponse"
+              example:
+                results:
+                  - index: 0
+                    fileId: file5678efgh
+                    status: confirmed
+                    processingStatus: QUEUED
+                  - index: 1
+                    fileId: file5678ijkl
+                    status: error
+                    error:
+                      code: UPLOAD_NOT_FOUND
+                      message: Upload the file before confirming.
+                      retryable: true
+        "400":
+          description: Invalid batch envelope or duplicate item identifiers
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequestError"
+        "401":
+          description: Authentication failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UnauthorizedError"
+        "403":
+          description: Write permission required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Project not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectNotFoundError"
+        "429":
+          description: Batch rate limit exceeded. Retry the same request after the indicated delay.
+          headers: *a2
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Batch service unavailable
           content:
             application/json:
               schema:

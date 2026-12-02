@@ -5,6 +5,10 @@ import { Search } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import { Link, useRouter } from "@/i18n/navigation";
 import type { ApiCategory } from "@/entities/api-docs/model/types";
+import {
+  getRateLimitPolicyIdForPath,
+  type RateLimitPolicies,
+} from "@/shared/config/rate-limit";
 import type { ActiveItemKey } from "@/entities/api-docs/model/navigation";
 import { getHrefByActiveKey } from "@/entities/api-docs/model/navigation";
 import { LanguageSelectorButton } from "@/features/language/ui/langauge-selector-button";
@@ -23,9 +27,14 @@ import { ApiDocsStaticContent } from "@/widgets/api-docs/ui/api-docs-static-cont
 interface ApiDocsViewProps {
   apiDocs: ApiCategory[];
   activeItemKey: ActiveItemKey;
+  limits: {
+    policies: RateLimitPolicies;
+    ociPutMaxConcurrent: number;
+    ociPutBusyRetryAfterSeconds: number;
+  };
 }
 
-export function ApiDocsView({ apiDocs, activeItemKey }: ApiDocsViewProps) {
+export function ApiDocsView({ apiDocs, activeItemKey, limits }: ApiDocsViewProps) {
   const t = useTranslations("ApiDocsView");
   const locale = useLocale() as "ko" | "en";
   const router = useRouter();
@@ -38,7 +47,14 @@ export function ApiDocsView({ apiDocs, activeItemKey }: ApiDocsViewProps) {
   const { searchQuery, setSearchQuery, activeSdkTab, setActiveSdkTab } =
     useApiDocsState();
 
-  const staticDocs = useMemo(() => buildStaticDocs(tRaw), [tRaw]);
+  const putLimitsDescription = t("docs.rateLimits.paragraph2", {
+    maxConcurrent: limits.ociPutMaxConcurrent,
+    retryAfter: limits.ociPutBusyRetryAfterSeconds,
+  });
+  const staticDocs = useMemo(
+    () => buildStaticDocs(tRaw, putLimitsDescription),
+    [tRaw, putLimitsDescription],
+  );
 
   const {
     filteredCategories,
@@ -62,6 +78,7 @@ export function ApiDocsView({ apiDocs, activeItemKey }: ApiDocsViewProps) {
     locale,
     selectedEndpoint,
     tRaw,
+    rateLimits: limits.policies,
   });
 
   const mobileOptions = useMobileOptions({
@@ -144,6 +161,7 @@ export function ApiDocsView({ apiDocs, activeItemKey }: ApiDocsViewProps) {
                 previousEndpoint={previousEndpoint}
                 nextEndpoint={nextEndpoint}
                 sdkExampleForEndpoint={sdkExampleForEndpoint}
+                rateLimit={limits.policies[getRateLimitPolicyIdForPath(selectedEndpoint.endpoint.fullPath)]}
               />
             ) : (
               <div className="rounded-xl border border-slate-200 bg-white p-10 text-center dark:border-slate-800 dark:bg-slate-900">

@@ -276,4 +276,91 @@ using the new tag endpoints. SDK publishing remains a separate release step.
 `files.get(projectId, fileId)`로 `processingStatus`를 확인하세요.
 `QUEUED`/`RUNNING`이면 잠시 뒤 다시 조회하고, `READY`이면 `thumbnail`을 사용할 수 있습니다.
 `FAILED`/`SKIPPED`에서는 기다리지 않아도 됩니다. 원본은 계속 사용할 수 있습니다.
-이미지 변환과 썸네일은 기존처럼 업로드 응답 전에 생성됩니다.
+이미지 변환과 썸네일도 별도 워커에서 처리합니다.
+
+### 벌크 업로드
+
+`client.files.bulkPresign(projectId, { items })`과
+`client.files.bulkConfirm(projectId, { items })`은 기본 설정에서 각각 파일 1~500개를 처리합니다.
+서버의 실제 최대 항목 수는 `/api/v1/openapi`에서 확인하고, 한도를 넘으면 여러 배치로 나누세요.
+`item_id`에는 작업 ID와 파일 순번을 조합하는 등 프로젝트 안에서 고유하고
+재시도 때도 동일한 값을 사용하세요. API 키에는 쓰기 권한이 필요합니다.
+
+```ts
+const { results: reservations } = await client.files.bulkPresign(projectId, {
+  items: images.map((file, index) => ({
+    item_id: generationId + ":" + index,
+    fileName: file.name,
+    contentType: file.type,
+    fileSize: file.size,
+  })),
+});
+
+const uploaded: { fileId: string }[] = [];
+const pending = reservations.filter((item) => item.status === "upload_ready");
+const putConcurrency = 10;
+for (let offset = 0; offset < pending.length; offset += putConcurrency) {
+  const group = pending.slice(offset, offset + putConcurrency);
+  await Promise.all(group.map(async (result) => {
+    const file = images[result.index];
+    try {
+      await client.files.putUpload(result.presignedUrl, file, { expiresAt: result.expiresAt });
+      uploaded.push({ fileId: result.fileId });
+    } catch (error) {
+      console.warn(result.fileId, error);
+    }
+  }));
+}
+
+if (uploaded.length) {
+  const { results } = await client.files.bulkConfirm(projectId, {
+    items: uploaded.map(({ fileId }) => ({
+      fileId,
+      variants: [{ sizeLabel: "max800", format: "webp" }],
+    })),
+  });
+  const failed = results.filter((item) => item.status === "error");
+  console.log(failed);
+}
+```
+
+- 각 배치는 입력 순서대로 `results`를 반환합니다. 항목 오류는
+  `error.code`와 `error.retryable`로 처리하고, 실패한 항목만 다시 보낼 수 있습니다.
+  응답을 받지 못했으면 같은 `item_id` 또는 `fileId`로 전체 배치를 다시 보내도 됩니다.
+- 업로드 URL은 기본 설정에서 최초 예약부터 15분간 유효합니다. `expiresAt`을 확인하세요.
+  replay 결과가 `already_confirmed`면
+  해당 파일은 PUT 없이 사용할 수 있습니다. URL이 만료되어도 성공한 PUT은 파일 ID로 확정할 수
+  있습니다. 새로 업로드해야 하는 만료·삭제 예약에는 새 `item_id`를 사용하세요.
+- `confirmed`는 원본 저장을 의미합니다. `QUEUED` 또는 `RUNNING`이면
+  `files.get(projectId, fileId)`에서 변환 결과를 확인하세요. 파일별 변환 옵션은
+  최대 5개이며, 처음 접수한 옵션을 유지합니다.
+- 기본 설정에서 벌크 presign·confirm은 IP 기준 및 API 키·프로젝트 쌍 기준으로 분당 10회를
+  공유합니다. OCI PUT은 별도 분당 500회/IP 한도와 웹 프로세스당 동시 20개 한도가
+  적용됩니다. 동일 IP의 다른 PUT과 재시도도 해당 한도를 사용합니다.
+  SDK의 429는 `RateLimitError.retryAfter`에서 대기할 초를 확인할 수 있습니다.
+
+#### SDK 타임아웃
+
+환경변수는 Node.js SDK를 실행하는 프로세스에 설정합니다. 브라우저에서는
+`new LeemageClient({ apiKey, baseUrl, timeouts: { apiMs: 30_000 } })`처럼 옵션을 전달합니다.
+잘못된 환경변수 값에는 기본값이 적용됩니다.
+
+| 환경변수 | 기본값 | 브라우저 `timeouts` 옵션 |
+| --- | ---: | --- |
+| `LEEMAGE_SDK_API_TIMEOUT_MS` | 30,000 ms | `apiMs` |
+| `LEEMAGE_SDK_BULK_CONFIRM_SMALL_TIMEOUT_MS` (1~50개) | 45,000 ms | `bulkConfirmSmallMs` |
+| `LEEMAGE_SDK_BULK_CONFIRM_MEDIUM_TIMEOUT_MS` (51~200개) | 90,000 ms | `bulkConfirmMediumMs` |
+| `LEEMAGE_SDK_BULK_CONFIRM_LARGE_TIMEOUT_MS` (201개 이상) | 180,000 ms | `bulkConfirmLargeMs` |
+| `LEEMAGE_SDK_PUT_MIN_TIMEOUT_MS` | 120,000 ms | `putMinMs` |
+| `LEEMAGE_SDK_PUT_MAX_TIMEOUT_MS` | 600,000 ms | `putMaxMs` |
+| `LEEMAGE_SDK_PUT_GRACE_MS` | 30,000 ms | `putGraceMs` |
+| `LEEMAGE_SDK_PUT_MIN_BITS_PER_SECOND` | 2,000,000 bps | `putMinBitsPerSecond` |
+| `LEEMAGE_SDK_PUT_IDLE_TIMEOUT_MS` | 60,000 ms | `putIdleMs` |
+
+- API 타이머는 성공·오류 응답 본문을 읽을 때까지 적용됩니다. 명시한 기존 클라이언트 `timeout`은
+  Leemage API의 공통 한도입니다. presign·confirm의 호출별 `{ timeout, signal }`은 공통 한도보다 우선합니다.
+- `files.upload()`와 `files.putUpload()`는 파일 크기로 예상 전송 시간을 계산하고 응답 여유를 더한 뒤
+  최소·최대 제한을 적용합니다. 호출별로 각각 `uploadTimeout`과 `timeout`을 지정할 수 있습니다.
+  브라우저는 업로드 바이트가 멈춘 시간도 확인합니다. Node.js의 PUT은 전체 제한을 사용합니다.
+- confirm은 원본 저장과 변환 접수까지 기다립니다. 앞단 프록시의 응답 대기 한도가 짧으면
+  confirm을 작은 배치로 호출하세요.

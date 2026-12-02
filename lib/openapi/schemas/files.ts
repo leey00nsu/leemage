@@ -3,6 +3,7 @@ import "@/lib/openapi/setup";
 import { z } from "zod";
 import { registry } from "../registry";
 import { deleteFilesSchema } from "@/shared/lib/file-delete";
+import { rateLimitSettings } from "@/lib/config/rate-limit";
 import {
   AVAILABLE_FORMATS,
   AVAILABLE_SIZES,
@@ -99,7 +100,7 @@ export const imageVariantDataSchema = z
   .openapi("ImageVariantData");
 
 // Presign 요청 스키마
-export const presignRequestSchema = z
+const presignFileSchema = z
   .object({
     fileName: z.string().min(1).openapi({
       description: "Name of the file to upload",
@@ -123,16 +124,19 @@ export const presignRequestSchema = z
         "(Image only) Original image height in pixels. Provide with width to include exact resolution in objectName; when omitted, source placeholder naming is used.",
       example: 524,
     }),
-  })
-  .refine(
-    (data) =>
-      (data.width === undefined && data.height === undefined) ||
-      (data.width !== undefined && data.height !== undefined),
-    {
-      message: "width and height must be provided together.",
-      path: ["height"],
-    },
-  )
+  });
+
+function hasPairedDimensions(data: { width?: number; height?: number }) {
+  return (data.width === undefined) === (data.height === undefined);
+}
+
+const dimensionsError = {
+  message: "width and height must be provided together.",
+  path: ["height"],
+};
+
+export const presignRequestSchema = presignFileSchema
+  .refine(hasPairedDimensions, dimensionsError)
   .openapi("PresignRequest", {
     example: {
       fileName: "image.jpg",
@@ -147,7 +151,7 @@ export const presignRequestSchema = z
 export const presignResponseSchema = z
   .object({
     presignedUrl: z.string().openapi({
-      description: "Presigned URL for direct upload to OCI",
+      description: "PUT upload URL. R2 uploads go to storage and OCI uploads go through Leemage.",
       format: "uri",
       example: "https://objectstorage.ap-seoul-1.oraclecloud.com/p/...",
     }),
@@ -289,6 +293,98 @@ export const confirmResponseSchema = z
     }),
   })
   .openapi("ConfirmResponse");
+
+const bulkItems = <T extends z.ZodTypeAny>(item: T) =>
+  z.array(item).min(1).max(rateLimitSettings.bulkMaxItems);
+
+export const bulkPresignItemIdSchema = z.string().min(1).max(128);
+export const bulkConfirmFileIdSchema = z.string().min(1).max(128);
+
+export const bulkPresignItemSchema = presignFileSchema.extend({
+  item_id: bulkPresignItemIdSchema.openapi({
+    description: "Stable client item ID, unique within this project. Reuse it on retries.",
+    example: "generation-123:0",
+  }),
+}).refine(hasPairedDimensions, dimensionsError).openapi("BulkPresignItem");
+
+export const bulkConfirmItemSchema = z.object({
+  fileId: bulkConfirmFileIdSchema,
+  variants: confirmRequestSchema.shape.variants,
+}).openapi("BulkConfirmItem");
+
+export const bulkUploadEnvelopeSchema = z.object({ items: bulkItems(z.unknown()) });
+
+export const bulkPresignRequestSchema = z.object({
+  items: bulkItems(bulkPresignItemSchema),
+}).openapi("BulkPresignRequest");
+
+export const bulkConfirmRequestSchema = z.object({
+  items: bulkItems(bulkConfirmItemSchema),
+}).openapi("BulkConfirmRequest");
+
+const bulkUploadErrorSchema = z.object({
+  code: z.enum([
+    "INVALID_ITEM",
+    "FILE_SIZE_EXCEEDED",
+    "QUOTA_EXCEEDED",
+    "ITEM_CONFLICT",
+    "RESERVATION_GONE",
+    "UPLOAD_EXPIRED",
+    "UPLOAD_NOT_FOUND",
+    "FILE_NOT_FOUND",
+    "UPLOAD_SIZE_MISMATCH",
+    "UPLOAD_STATE_CONFLICT",
+    "UPLOAD_UNAVAILABLE",
+  ]),
+  message: z.string(),
+  retryable: z.boolean().openapi({
+    description: "Whether to retry this item with the same identifier after addressing the error.",
+  }),
+  limitBytes: z.number().optional(),
+  remaining: z.number().optional(),
+}).openapi("BulkUploadError");
+
+const resultIndex = z.number().int().nonnegative().openapi({
+  description: "Zero-based index of the item in the request.",
+});
+const resultStatus = z.object({ index: resultIndex, fileId: z.string() });
+
+export const bulkPresignResponseSchema = z.object({
+  results: z.array(z.discriminatedUnion("status", [
+    resultStatus.extend({
+      status: z.literal("upload_ready"),
+      item_id: z.string(),
+      presignedUrl: presignResponseSchema.shape.presignedUrl,
+      expiresAt: presignResponseSchema.shape.expiresAt,
+    }),
+    resultStatus.extend({
+      status: z.literal("already_confirmed"),
+      item_id: z.string(),
+    }),
+    z.object({
+      status: z.literal("error"),
+      index: resultIndex,
+      item_id: z.string().optional(),
+      fileId: z.string().optional(),
+      error: bulkUploadErrorSchema,
+    }),
+  ])),
+}).openapi("BulkPresignResponse");
+
+export const bulkConfirmResponseSchema = z.object({
+  results: z.array(z.discriminatedUnion("status", [
+    resultStatus.extend({
+      status: z.literal("confirmed"),
+      processingStatus: fileResponseSchema.shape.processingStatus.unwrap(),
+    }),
+    z.object({
+      status: z.literal("error"),
+      index: resultIndex,
+      fileId: z.string().optional(),
+      error: bulkUploadErrorSchema,
+    }),
+  ])),
+}).openapi("BulkConfirmResponse");
 
 // 스키마 등록
 registry.register("VariantOption", variantOptionSchema);

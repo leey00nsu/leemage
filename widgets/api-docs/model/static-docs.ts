@@ -2,7 +2,7 @@ import type { StaticDocItem } from "./types";
 
 type TranslateRaw = (key: string) => string;
 
-export function buildStaticDocs(tRaw: TranslateRaw): StaticDocItem[] {
+export function buildStaticDocs(tRaw: TranslateRaw, putLimitsDescription: string): StaticDocItem[] {
   return [
     {
       key: "doc:introduction",
@@ -43,7 +43,7 @@ export function buildStaticDocs(tRaw: TranslateRaw): StaticDocItem[] {
       summary: tRaw("docs.rateLimits.summary"),
       paragraphs: [
         tRaw("docs.rateLimits.paragraph1"),
-        tRaw("docs.rateLimits.paragraph2"),
+        putLimitsDescription,
       ],
       bullets: [
         tRaw("docs.rateLimits.bullet1"),

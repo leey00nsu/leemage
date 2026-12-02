@@ -85,6 +85,28 @@ describe("CloudflareR2Adapter", () => {
     });
   });
 
+  it("signs a replayed PUT only until the original reservation expires", async () => {
+    vi.stubEnv("R2_ACCOUNT_ID", "test-account");
+    vi.stubEnv("R2_ACCESS_KEY_ID", "test-key");
+    vi.stubEnv("R2_SECRET_ACCESS_KEY", "test-secret");
+    vi.stubEnv("R2_BUCKET_NAME", "test-bucket");
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-02T06:10:00.200Z"));
+    try {
+      const result = await adapter.createPresignedUploadUrl({
+        objectName: "project/temporary.png",
+        contentType: "image/png",
+        contentLength: 100,
+        expiresAt: new Date("2026-12-02T06:15:00.700Z"),
+      });
+      const query = new URL(result.presignedUrl).searchParams;
+      expect(query.get("X-Amz-Date")).toBe("20261202T061000Z");
+      expect(query.get("X-Amz-Expires")).toBe("300");
+      expect(result.expiresAt.toISOString()).toBe("2026-12-02T06:15:00.000Z");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   describe("operations when not configured", () => {
     beforeEach(() => {
       vi.stubEnv("R2_ACCOUNT_ID", "");

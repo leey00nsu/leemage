@@ -2,6 +2,8 @@ import * as common from "oci-common";
 import * as os from "oci-objectstorage";
 import fs from "fs";
 import https from "node:https";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { getOciPutTimeoutMs, storageTimeouts } from "@/lib/config/storage-timeouts";
 import {
   getSafeErrorMetadata,
   storageLogger,
@@ -54,6 +56,12 @@ function getOCIConfig() {
 // 캐시된 클라이언트 및 설정
 let cachedClient: os.ObjectStorageClient | null = null;
 let cachedConfig: ReturnType<typeof getOCIConfig> | null = null;
+const uploadDeadline = new AsyncLocalStorage<{ timeout: number; signal: AbortSignal }>();
+
+export function withOciUploadTimeout<T>(bytes: number, upload: () => Promise<T>) {
+  const timeout = getOciPutTimeoutMs(bytes);
+  return uploadDeadline.run({ timeout, signal: AbortSignal.timeout(timeout) }, upload);
+}
 
 // OCI 클라이언트를 lazy하게 생성
 function getOCIClient() {
@@ -85,7 +93,12 @@ function getOCIClient() {
           // An agent selects node-fetch in the OCI SDK, whose timeout covers
           // connection, response headers, and response body reads.
           agent: new https.Agent({ keepAlive: true, maxSockets: 25 }),
-          timeout: 30_000,
+          get timeout() {
+            return uploadDeadline.getStore()?.timeout ?? storageTimeouts.ociRequestMs;
+          },
+          get signal() {
+            return uploadDeadline.getStore()?.signal;
+          },
         },
       });
     } else {

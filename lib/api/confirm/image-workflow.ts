@@ -13,6 +13,7 @@ interface HandleImageConfirmInput {
   fileId: string;
   objectName: string;
   uploadObjectName: string;
+  uploadExpiresAt: Date | null;
   cleanupProvider: StorageProvider;
   fileName: string;
   contentType: string;
@@ -26,6 +27,7 @@ export async function handleImageConfirm({
   fileId,
   objectName,
   uploadObjectName,
+  uploadExpiresAt,
   cleanupProvider,
   fileName,
   contentType,
@@ -59,7 +61,7 @@ export async function handleImageConfirm({
     });
 
     if (claimed.count) {
-      await enqueueUploadCleanup(tx, cleanupProvider, uploadObjectName);
+      await enqueueUploadCleanup(tx, cleanupProvider, uploadObjectName, uploadExpiresAt);
       await tx.imageJob.create({
         data: {
           id: fileId,

@@ -33,6 +33,13 @@ export type PresignRequest = components["schemas"]["PresignRequest"];
 export type PresignResponse = components["schemas"]["PresignResponse"];
 export type ConfirmRequest = components["schemas"]["ConfirmRequest"];
 export type ConfirmResponse = components["schemas"]["ConfirmResponse"];
+export type BulkPresignItem = components["schemas"]["BulkPresignItem"];
+export type BulkPresignRequest = components["schemas"]["BulkPresignRequest"];
+export type BulkPresignResponse = components["schemas"]["BulkPresignResponse"];
+export type BulkConfirmItem = components["schemas"]["BulkConfirmItem"];
+export type BulkConfirmRequest = components["schemas"]["BulkConfirmRequest"];
+export type BulkConfirmResponse = components["schemas"]["BulkConfirmResponse"];
+export type BulkUploadError = components["schemas"]["BulkUploadError"];
 export type DeleteFilesRequest = components["schemas"]["DeleteFilesRequest"];
 
 // Errors
@@ -57,10 +64,27 @@ export type SizeLabel =
   | `max${number}`
   | `${number}x${number}`;
 
+export interface RequestDeadlineOptions {
+  /** Override the timeout for this request, in milliseconds. */
+  timeout?: number;
+  signal?: AbortSignal;
+}
+
+export interface PutUploadOptions extends RequestDeadlineOptions {
+  /** Expiry returned by presign, checked before sending the file. */
+  expiresAt?: string;
+  /** Intermediate transfer progress when the runtime can observe bytes sent. */
+  onProgress?: (percent: number) => void;
+}
+
 /**
  * 파일 업로드 옵션
  */
 export interface UploadOptions {
+  /** Override the PUT timeout, in milliseconds. */
+  uploadTimeout?: number;
+  signal?: AbortSignal;
+
   /**
    * 이미지 변환 옵션 (이미지 파일에만 적용)
    */
